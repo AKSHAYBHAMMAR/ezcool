@@ -3,10 +3,23 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { sendBookingConfirmationEmail } from '@/lib/email';
 import { ServiceType, SystemConfiguration, BookingStatus } from '@/types/database';
 
-const VALID_SERVICES: ServiceType[] = [
-  'AC Servicing',
-  'AC Repair',
+const VALID_SERVICES: string[] = [
+  'General AC Servicing',
+  'Deep AC Cleaning',
+  'AC Not Cooling / Poor Cooling',
+  'AC Gas Refilling',
+  'Gas Leakage Inspection',
+  'Water Leakage Problem',
   'AC Installation',
+  'AC Uninstallation',
+  'AC Repair',
+  'Unusual Noise or Vibration',
+  'Electrical / Wiring Issue',
+  'PCB / Compressor Problem',
+  'Other Service',
+  "Not Sure – I Don't Know What's Wrong With My AC",
+  'General Inspection / Problem Diagnosis',
+  'AC Servicing',
   'Gas Refill & Clean',
 ];
 
@@ -74,9 +87,22 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Default service details if not provided by simplified form
-    const resolvedServiceType: ServiceType =
-      service_type && VALID_SERVICES.includes(service_type) ? service_type : 'AC Servicing';
+    // 2. Validate and resolve service_type
+    if (!service_type || typeof service_type !== 'string' || !service_type.trim()) {
+      return NextResponse.json(
+        { error: 'Please select the AC service type you require.' },
+        { status: 400 }
+      );
+    }
+
+    let resolvedServiceType: string = service_type.trim();
+    if (resolvedServiceType === "Not Sure – I Don't Know What's Wrong With My AC") {
+      resolvedServiceType = 'General Inspection / Problem Diagnosis';
+    } else if (resolvedServiceType === 'Other Service') {
+      const otherDesc = body.other_service_description ? String(body.other_service_description).trim() : '';
+      resolvedServiceType = otherDesc ? `Other Service: ${otherDesc}` : 'Other Service';
+    }
+
     const resolvedSystemType: SystemConfiguration =
       system_type && VALID_SYSTEMS.includes(system_type) ? system_type : 'High-Wall Split';
     const resolvedArrivalWindow: string =
@@ -88,7 +114,7 @@ export async function POST(request: NextRequest) {
     const sanitizedEmail = email.trim().toLowerCase();
     const sanitizedAddress = address.trim();
 
-    // 2. Resolve Server-side Supabase Service-Role Client
+    // 3. Resolve Server-side Supabase Service-Role Client
     const adminClient = createAdminClient();
 
     if (!adminClient) {

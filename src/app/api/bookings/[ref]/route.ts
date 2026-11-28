@@ -159,6 +159,7 @@ export async function PATCH(
     const {
       status,
       notes,
+      service_type,
       technician_name,
       technician_phone,
       assigned_technician,
@@ -235,6 +236,10 @@ export async function PATCH(
       updatePayload.cancellation_reason = cancellation_reason
         ? String(cancellation_reason).trim()
         : null;
+    }
+
+    if (service_type !== undefined) {
+      updatePayload.service_type = String(service_type).trim();
     }
 
     const { data: updatedBooking, error: updateError } = await (adminClient as any)

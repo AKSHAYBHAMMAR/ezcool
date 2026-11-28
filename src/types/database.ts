@@ -27,10 +27,24 @@ export type NotificationType =
 export type NotificationStatus = 'pending' | 'sent' | 'failed';
 
 export type ServiceType =
-  | 'AC Servicing'
-  | 'AC Repair'
+  | 'General AC Servicing'
+  | 'Deep AC Cleaning'
+  | 'AC Not Cooling / Poor Cooling'
+  | 'AC Gas Refilling'
+  | 'Gas Leakage Inspection'
+  | 'Water Leakage Problem'
   | 'AC Installation'
-  | 'Gas Refill & Clean';
+  | 'AC Uninstallation'
+  | 'AC Repair'
+  | 'Unusual Noise or Vibration'
+  | 'Electrical / Wiring Issue'
+  | 'PCB / Compressor Problem'
+  | 'Other Service'
+  | "Not Sure – I Don't Know What's Wrong With My AC"
+  | 'General Inspection / Problem Diagnosis'
+  | 'AC Servicing'
+  | 'Gas Refill & Clean'
+  | (string & {});
 
 export type SystemConfiguration =
   | 'Ducted Central / VRF'

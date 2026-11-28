@@ -7,6 +7,8 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export default function BookingSection() {
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
+  const [serviceType, setServiceType] = useState('');
+  const [otherServiceDescription, setOtherServiceDescription] = useState('');
   const [email, setEmail] = useState('');
   const [address, setAddress] = useState('');
   const [date, setDate] = useState('');
@@ -42,7 +44,20 @@ export default function BookingSection() {
       return;
     }
 
-    // 3. Email validation
+    // 3. Service Type validation
+    if (!serviceType) {
+      setSubmitError('Please select the AC service you need.');
+      setIsSubmitting(false);
+      return;
+    }
+
+    if (serviceType === 'Other Service' && (!otherServiceDescription.trim() || otherServiceDescription.trim().length < 3)) {
+      setSubmitError('Please describe the service you require (minimum 3 characters).');
+      setIsSubmitting(false);
+      return;
+    }
+
+    // 4. Email validation
     const trimmedEmail = email.trim().toLowerCase();
     if (!trimmedEmail || !EMAIL_REGEX.test(trimmedEmail)) {
       setSubmitError('Please enter a valid email address for confirmation.');
@@ -50,19 +65,26 @@ export default function BookingSection() {
       return;
     }
 
-    // 4. Room Address validation
+    // 5. Room Address validation
     if (!address.trim() || address.trim().length < 5) {
       setSubmitError('Please enter a complete room / property address.');
       setIsSubmitting(false);
       return;
     }
 
-    // 5. Preferred Service Date validation
+    // 6. Preferred Service Date validation
     if (!date || isNaN(Date.parse(date))) {
       setSubmitError('Please select a valid preferred service date.');
       setIsSubmitting(false);
       return;
     }
+
+    const resolvedServiceType =
+      serviceType === "Not Sure – I Don't Know What's Wrong With My AC"
+        ? 'General Inspection / Problem Diagnosis'
+        : (serviceType === 'Other Service'
+            ? `Other Service: ${otherServiceDescription.trim()}`
+            : serviceType);
 
     try {
       const response = await fetch('/api/bookings', {
@@ -73,6 +95,8 @@ export default function BookingSection() {
         body: JSON.stringify({
           name: name.trim(),
           phone: cleanPhone,
+          service_type: resolvedServiceType,
+          other_service_description: serviceType === 'Other Service' ? otherServiceDescription.trim() : undefined,
           email: trimmedEmail,
           address: address.trim(),
           preferred_date: date,
@@ -110,6 +134,8 @@ export default function BookingSection() {
     setBookingSuccess(false);
     setName('');
     setPhone('');
+    setServiceType('');
+    setOtherServiceDescription('');
     setEmail('');
     setAddress('');
     setDate('');
@@ -205,6 +231,14 @@ export default function BookingSection() {
                 <div className="flex justify-between gap-2">
                   <span className="text-[#627d98]">CONTACT:</span>
                   <span className="text-[#0f2744] font-medium text-right">{phone}</span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-[#627d98]">SERVICE TYPE:</span>
+                  <span className="text-[#0284c7] font-semibold text-right">
+                    {serviceType === "Not Sure – I Don't Know What's Wrong With My AC"
+                      ? 'General Inspection / Problem Diagnosis'
+                      : (serviceType === 'Other Service' ? `Other Service: ${otherServiceDescription.trim()}` : serviceType)}
+                  </span>
                 </div>
                 <div className="flex justify-between gap-2">
                   <span className="text-[#627d98]">EMAIL:</span>
@@ -321,10 +355,77 @@ export default function BookingSection() {
                 </div>
               </div>
 
-              {/* Field 3: Email Address */}
+              {/* Field 3: Select Service Type */}
               <div>
                 <label className="block font-mono text-[10px] xs:text-[11px] sm:text-xs text-[#0369a1] uppercase tracking-wider mb-1.5 sm:mb-2 font-semibold">
-                  3. Email Address <span className="text-red-500">*</span>
+                  3. SELECT SERVICE TYPE <span className="text-red-500">*</span>
+                </label>
+                <div className="relative">
+                  <select
+                    required
+                    value={serviceType}
+                    onChange={(e) => setServiceType(e.target.value)}
+                    className="w-full min-w-0 max-w-full min-h-[44px] px-3 xs:px-3.5 sm:px-4 py-2.5 sm:py-3 pr-10 rounded-xl bg-[#f8fbfe] border border-[#d0e6f7] text-[#0f2744] font-sans text-xs xs:text-sm focus:outline-none focus:border-[#0284c7] focus:ring-1 focus:ring-[#0284c7] focus:bg-white transition-colors appearance-none cursor-pointer"
+                  >
+                    <option value="" disabled className="text-[#87929a]">
+                      Select the AC service you need
+                    </option>
+                    <option value="General AC Servicing">General AC Servicing</option>
+                    <option value="Deep AC Cleaning">Deep AC Cleaning</option>
+                    <option value="AC Not Cooling / Poor Cooling">AC Not Cooling / Poor Cooling</option>
+                    <option value="AC Gas Refilling">AC Gas Refilling</option>
+                    <option value="Gas Leakage Inspection">Gas Leakage Inspection</option>
+                    <option value="Water Leakage Problem">Water Leakage Problem</option>
+                    <option value="AC Installation">AC Installation</option>
+                    <option value="AC Uninstallation">AC Uninstallation</option>
+                    <option value="AC Repair">AC Repair</option>
+                    <option value="Unusual Noise or Vibration">Unusual Noise or Vibration</option>
+                    <option value="Electrical / Wiring Issue">Electrical / Wiring Issue</option>
+                    <option value="PCB / Compressor Problem">PCB / Compressor Problem</option>
+                    <option value="Other Service">Other Service</option>
+                    <option value="Not Sure – I Don't Know What's Wrong With My AC">
+                      Not Sure – I Don&apos;t Know What&apos;s Wrong With My AC
+                    </option>
+                  </select>
+                  <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-3.5 text-[#0284c7]">
+                    <span className="material-symbols-outlined text-[20px]">expand_more</span>
+                  </div>
+                </div>
+
+                {/* Informational Message: Customer Doesn't Know Problem */}
+                {serviceType === "Not Sure – I Don't Know What's Wrong With My AC" && (
+                  <div className="mt-2.5 p-3 rounded-xl bg-[#e0f2fe]/70 border border-[#bae6fd] text-[#0369a1] text-xs flex items-center gap-2.5">
+                    <span className="material-symbols-outlined text-[20px] text-[#0284c7] flex-shrink-0">
+                      info
+                    </span>
+                    <span className="font-sans leading-normal">
+                      No worries! Our technician will inspect your AC and identify the issue during the service visit.
+                    </span>
+                  </div>
+                )}
+
+                {/* Conditional Field: Other Service Description */}
+                {serviceType === 'Other Service' && (
+                  <div className="mt-3">
+                    <label className="block font-mono text-[10px] xs:text-[11px] sm:text-xs text-[#0369a1] uppercase tracking-wider mb-1.5 sm:mb-2 font-semibold">
+                      Describe the service you need <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Briefly tell us what service you require..."
+                      value={otherServiceDescription}
+                      onChange={(e) => setOtherServiceDescription(e.target.value)}
+                      className="w-full min-w-0 max-w-full min-h-[44px] px-3 xs:px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-xl bg-[#f8fbfe] border border-[#d0e6f7] text-[#0f2744] placeholder-[#87929a] font-sans text-xs xs:text-sm focus:outline-none focus:border-[#0284c7] focus:ring-1 focus:ring-[#0284c7] focus:bg-white transition-colors"
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* Field 4: Email Address */}
+              <div>
+                <label className="block font-mono text-[10px] xs:text-[11px] sm:text-xs text-[#0369a1] uppercase tracking-wider mb-1.5 sm:mb-2 font-semibold">
+                  4. Email Address <span className="text-red-500">*</span>
                 </label>
                 <input
                   type="email"
@@ -336,10 +437,10 @@ export default function BookingSection() {
                 />
               </div>
 
-              {/* Field 4: Room Address */}
+              {/* Field 5: Room Address */}
               <div>
                 <label className="block font-mono text-[10px] xs:text-[11px] sm:text-xs text-[#0369a1] uppercase tracking-wider mb-1.5 sm:mb-2 font-semibold">
-                  4. Room Address <span className="text-red-500">*</span>
+                  5. Room Address <span className="text-red-500">*</span>
                 </label>
                 <input
                   type="text"
@@ -351,10 +452,10 @@ export default function BookingSection() {
                 />
               </div>
 
-              {/* Field 5: Preferred Service Date */}
+              {/* Field 6: Preferred Service Date */}
               <div>
                 <label className="block font-mono text-[10px] xs:text-[11px] sm:text-xs text-[#0369a1] uppercase tracking-wider mb-1.5 sm:mb-2 font-semibold">
-                  5. Preferred Service Date <span className="text-red-500">*</span>
+                  6. Preferred Service Date <span className="text-red-500">*</span>
                 </label>
                 <input
                   type="date"
