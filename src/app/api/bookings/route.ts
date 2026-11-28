@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { sendBookingConfirmationEmail } from '@/lib/email';
 import { ServiceType, SystemConfiguration, BookingStatus } from '@/types/database';
+import { mapToLegacyServiceEnum, resolveServiceType } from '@/lib/service-types';
 
 const VALID_SERVICES: string[] = [
   'General AC Servicing',
@@ -95,13 +96,10 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    let resolvedServiceType: string = service_type.trim();
-    if (resolvedServiceType === "Not Sure – I Don't Know What's Wrong With My AC") {
-      resolvedServiceType = 'General Inspection / Problem Diagnosis';
-    } else if (resolvedServiceType === 'Other Service') {
-      const otherDesc = body.other_service_description ? String(body.other_service_description).trim() : '';
-      resolvedServiceType = otherDesc ? `Other Service: ${otherDesc}` : 'Other Service';
-    }
+    const resolvedServiceType: string = resolveServiceType(
+      service_type,
+      body.other_service_description
+    );
 
     const resolvedSystemType: SystemConfiguration =
       system_type && VALID_SYSTEMS.includes(system_type) ? system_type : 'High-Wall Split';
@@ -130,33 +128,87 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 3. Insert into Supabase
-    // Note: booking_ref is omitted so the database trigger tr_set_booking_ref
-    // executes public.generate_booking_ref() natively for uniqueness and consistency.
-    const { data: savedBooking, error: insertError } = await (adminClient as any)
+    // 4. Insert into Supabase with automatic enum-fallback resilience
+    // Attempts direct insert with the customer's selected service_type. If the database
+    // table still enforces the legacy PostgreSQL enum, automatically retries with the
+    // compatible base enum category and preserves the exact service requested in notes.
+    const initialPayload: Record<string, any> = {
+      customer_name: sanitizedName,
+      customer_email: sanitizedEmail,
+      customer_phone: cleanPhone,
+      service_address: sanitizedAddress,
+      service_type: resolvedServiceType,
+      system_type: resolvedSystemType,
+      preferred_date,
+      arrival_window: resolvedArrivalWindow,
+      status: 'queued',
+      email_status: 'pending',
+      notes: notes ? String(notes).trim() : null,
+    };
+
+    let savedBooking: any = null;
+    let insertError: any = null;
+
+    const firstAttempt = await (adminClient as any)
       .from('bookings')
-      .insert({
-        customer_name: sanitizedName,
-        customer_email: sanitizedEmail,
-        customer_phone: cleanPhone,
-        service_address: sanitizedAddress,
-        service_type: resolvedServiceType,
-        system_type: resolvedSystemType,
-        preferred_date,
-        arrival_window: resolvedArrivalWindow,
-        status: 'queued',
-        email_status: 'pending',
-        notes: notes ? String(notes).trim() : null,
-      })
+      .insert(initialPayload)
       .select()
       .single();
 
+    savedBooking = firstAttempt.data;
+    insertError = firstAttempt.error;
+
+    // Check if Postgres rejected the insert due to an enum constraint on service_type
+    const isEnumError =
+      insertError &&
+      (insertError.code === '22P02' ||
+        insertError.code === '22023' ||
+        String(insertError.message).toLowerCase().includes('enum') ||
+        String(insertError.message).toLowerCase().includes('service_type'));
+
+    if (isEnumError) {
+      const fallbackEnum = mapToLegacyServiceEnum(resolvedServiceType);
+      const detailedServiceNote = `Service Requested: ${resolvedServiceType}`;
+      const combinedNotes = notes
+        ? `${detailedServiceNote}\n${String(notes).trim()}`
+        : detailedServiceNote;
+
+      console.warn(
+        `[Supabase] Enum constraint on service_type detected (${insertError.message}). Retrying with fallback '${fallbackEnum}' and notes.`
+      );
+
+      const fallbackAttempt = await (adminClient as any)
+        .from('bookings')
+        .insert({
+          ...initialPayload,
+          service_type: fallbackEnum,
+          notes: combinedNotes,
+        })
+        .select()
+        .single();
+
+      if (fallbackAttempt.data && !fallbackAttempt.error) {
+        savedBooking = fallbackAttempt.data;
+        insertError = null;
+        // Keep resolvedServiceType in savedBooking for client response and confirmation emails
+        savedBooking.service_type = resolvedServiceType;
+      } else {
+        insertError = fallbackAttempt.error;
+      }
+    }
+
     if (insertError || !savedBooking) {
-      console.error('Supabase booking insert error:', insertError);
+      console.error('Supabase booking insert error:', {
+        message: insertError?.message,
+        code: insertError?.code,
+        details: insertError?.details,
+        hint: insertError?.hint,
+      });
       return NextResponse.json(
         {
           error:
             'Unable to schedule booking in database. Please verify details and try again.',
+          diagnostic: process.env.NODE_ENV !== 'production' ? insertError?.message : undefined,
         },
         { status: 500 }
       );
