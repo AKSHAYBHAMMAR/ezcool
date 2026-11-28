@@ -258,30 +258,23 @@ export default function BookingSection() {
                 </div>
               </div>
 
-              {/* Email Notification Status Message */}
-              {emailDeliveryStatus && (
-                <div className="max-w-md mx-auto">
-                  {emailDeliveryStatus.sent ? (
-                    <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center gap-2.5 text-left">
-                      <span className="material-symbols-outlined text-[20px] text-emerald-600 flex-shrink-0">
-                        mark_email_read
+              {/* Booking Confirmation Notification */}
+              <div className="max-w-md mx-auto">
+                <div className="p-3.5 rounded-xl bg-sky-50 border border-sky-200 text-sky-900 text-xs flex items-start sm:items-center gap-2.5 text-left shadow-sm">
+                  <span className="material-symbols-outlined text-[20px] text-[#0284c7] flex-shrink-0 mt-0.5 sm:mt-0">
+                    info
+                  </span>
+                  <span className="font-sans leading-relaxed">
+                    Your service reservation has been successfully confirmed! Your booking reference is{' '}
+                    <strong className="font-semibold text-[#0f2744]">{bookingRef}</strong>. Our EZCOOL team has received your details and will contact you shortly to coordinate your service visit.
+                    {emailDeliveryStatus?.sent && (
+                      <span className="block mt-1.5 text-[#0369a1] font-medium">
+                        A confirmation receipt has also been emailed to <strong>{email}</strong>.
                       </span>
-                      <span className="font-sans leading-normal">
-                        A detailed confirmation receipt has been emailed to <strong>{email}</strong>.
-                      </span>
-                    </div>
-                  ) : (
-                    <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 text-sky-800 text-xs flex items-center gap-2.5 text-left">
-                      <span className="material-symbols-outlined text-[20px] text-sky-600 flex-shrink-0">
-                        info
-                      </span>
-                      <span className="font-sans leading-normal">
-                        Your reservation is safely confirmed under reference <strong>{bookingRef}</strong>. Our concierge dispatch team has recorded your details and will contact you directly.
-                      </span>
-                    </div>
-                  )}
+                    )}
+                  </span>
                 </div>
-              )}
+              </div>
 
               <button
                 type="button"
