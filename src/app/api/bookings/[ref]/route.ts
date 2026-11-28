@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import {
+  sendBookingConfirmationEmail,
   sendBookingStatusConfirmedEmail,
   sendTechnicianAssignedEmail,
   sendServiceDayReminderEmail,
@@ -272,7 +273,8 @@ export async function PATCH(
     } else if (isTechAssignmentUpdate) {
       notificationType = 'technician_assigned';
     } else if (retry_notification === true) {
-      if (nextStatus === 'confirmed') notificationType = 'status_confirmed';
+      if (nextStatus === 'queued') notificationType = 'booking_created';
+      else if (nextStatus === 'confirmed') notificationType = 'status_confirmed';
       else if (nextStatus === 'technician_assigned') notificationType = 'technician_assigned';
       else if (nextStatus === 'completed') notificationType = 'status_completed';
       else if (nextStatus === 'cancelled') notificationType = 'status_cancelled';
@@ -375,6 +377,20 @@ export async function PATCH(
           updatedBooking.scheduled_service_date || updatedBooking.preferred_date;
 
         switch (notificationType) {
+          case 'booking_created':
+            dispatchRes = await sendBookingConfirmationEmail({
+              bookingRef: updatedBooking.booking_ref,
+              customerName: updatedBooking.customer_name,
+              customerEmail: updatedBooking.customer_email,
+              serviceType: updatedBooking.service_type,
+              systemType: updatedBooking.system_type,
+              preferredDate: activeServiceDate,
+              arrivalWindow: updatedBooking.arrival_window,
+              serviceAddress: updatedBooking.service_address,
+              status: updatedBooking.status,
+            });
+            break;
+
           case 'status_confirmed':
             dispatchRes = await sendBookingStatusConfirmedEmail({
               bookingRef: updatedBooking.booking_ref,

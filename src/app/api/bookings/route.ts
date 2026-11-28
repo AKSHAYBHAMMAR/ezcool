@@ -226,7 +226,10 @@ export async function POST(request: NextRequest) {
           status: savedBooking.email_status,
           message: emailResult.success
             ? 'Confirmation receipt emailed successfully.'
-            : 'Booking confirmed. Note: confirmation email could not be sent.',
+            : (emailResult.error?.includes('verify a domain') || emailResult.error?.includes('testing email')
+              ? 'Email delivery restricted: Resend testing domain (onboarding@resend.dev) can only deliver to the verified account email. Verify a custom domain at resend.com/domains for universal delivery.'
+              : (emailResult.error || 'Confirmation email could not be sent.')),
+          error: emailResult.error || null,
         },
         message: 'Service reservation queued successfully.',
       },

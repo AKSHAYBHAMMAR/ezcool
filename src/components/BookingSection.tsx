@@ -242,7 +242,7 @@ export default function BookingSection() {
                         info
                       </span>
                       <span className="font-sans leading-normal">
-                        Your reservation is safely confirmed under reference <strong>{bookingRef}</strong>. (Email notice: {emailDeliveryStatus.message})
+                        Your reservation is safely confirmed under reference <strong>{bookingRef}</strong>. Our concierge dispatch team has recorded your details and will contact you directly.
                       </span>
                     </div>
                   )}
@@ -385,15 +385,6 @@ export default function BookingSection() {
               </button>
             </form>
           )}
-        </div>
-
-        {/* Guarantee Micro-Bar */}
-        <div className="mt-8 xs:mt-10 sm:mt-12 flex flex-wrap justify-center items-center gap-2.5 xs:gap-3 sm:gap-8 font-mono text-[9px] xs:text-[10px] sm:text-xs text-[#627d98] font-medium px-2">
-          <span>NO HIDDEN TARIFFS</span>
-          <span className="text-[#bae6fd]">•</span>
-          <span>SAME-DAY DISPATCH AVAILABLE</span>
-          <span className="text-[#bae6fd]">•</span>
-          <span>100% SATISFACTION GUARANTEED</span>
         </div>
       </div>
     </section>
