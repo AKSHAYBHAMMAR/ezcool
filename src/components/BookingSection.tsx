@@ -470,7 +470,7 @@ export default function BookingSection() {
                 }`}
               >
                 <span>
-                  {isSubmitting ? 'Securing Dispatch Telemetry...' : 'Confirm Service Reservation'}
+                  {isSubmitting ? 'Confirming Your Booking...' : 'Confirm Service Reservation'}
                 </span>
                 <span className={`material-symbols-outlined text-[18px] ${isSubmitting ? 'animate-spin' : ''}`}>
                   {isSubmitting ? 'progress_activity' : 'arrow_forward'}
