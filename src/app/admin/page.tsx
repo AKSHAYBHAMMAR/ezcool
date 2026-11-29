@@ -1,9 +1,9 @@
 import Link from 'next/link';
-import { redirect } from 'next/navigation';
 import {
-  Activity, CalendarDays, CheckCircle2, Clock3, LogOut,
+  Activity, CalendarDays, CheckCircle2, Clock3,
   MailWarning, Snowflake, Users, Wrench,
 } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import { requireAdminUser } from '@/lib/admin-auth';
 import { createAdminClient } from '@/lib/supabase/admin';
 import AdminSignOut from './sign-out';
@@ -16,7 +16,7 @@ export const metadata = {
 
 function MetricCard({ label, value, detail, icon: Icon, accent }: {
   label: string; value: number | string; detail: string;
-  icon: React.ComponentType<{ size?: number; className?: string }>; accent: string;
+  icon: LucideIcon; accent: string;
 }) {
   return (
     <div className="rounded-2xl border border-[#dcecf7] bg-white p-5 shadow-sm">
