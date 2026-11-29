@@ -118,7 +118,7 @@ export default function BookingSection() {
       setBookingRef(confirmedRef);
       setEmailDeliveryStatus({
         sent: Boolean(data.emailDelivery?.sent),
-        message: data.emailDelivery?.message || (data.emailDelivery?.sent ? 'Confirmation email sent.' : 'Confirmation notification queued.'),
+        message: data.emailDelivery?.message || (data.emailDelivery?.sent ? 'Confirmation email sent.' : 'Confirmation notification recorded.'),
       });
       setBookingSuccess(true);
     } catch (err: unknown) {
@@ -214,7 +214,7 @@ export default function BookingSection() {
                   Service Request Received
                 </h3>
                 <p className="font-sans text-xs sm:text-sm text-[#486581] max-w-md mx-auto mt-2 font-normal">
-                  Your reservation is queued. Our concierge team will review your request and confirm your appointment date.
+                  Your reservation is confirmed. Our concierge team will coordinate your service visit.
                 </p>
               </div>
 
@@ -254,7 +254,7 @@ export default function BookingSection() {
                 </div>
                 <div className="flex justify-between gap-2">
                   <span className="text-[#627d98]">STATUS:</span>
-                  <span className="text-emerald-600 font-semibold text-right">QUEUED // DISPATCH READY</span>
+                  <span className="text-emerald-600 font-semibold text-right">CONFIRMED</span>
                 </div>
               </div>
 

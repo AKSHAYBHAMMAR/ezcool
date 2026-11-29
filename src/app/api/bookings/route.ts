@@ -214,17 +214,18 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 4. Attempt Queued Acknowledgement email delivery only AFTER database insert succeeds
+    // 4. Attempt confirmation email delivery only AFTER database insert succeeds
     const emailResult = await sendBookingConfirmationEmail({
       bookingRef: savedBooking.booking_ref,
       customerName: savedBooking.customer_name,
       customerEmail: savedBooking.customer_email,
+      customerPhone: savedBooking.customer_phone,
       serviceType: savedBooking.service_type,
       systemType: savedBooking.system_type,
       preferredDate: savedBooking.preferred_date,
       arrivalWindow: savedBooking.arrival_window,
       serviceAddress: savedBooking.service_address,
-      status: savedBooking.status,
+      status: 'CONFIRMED',
     });
 
     // 5. Record email delivery status in Supabase

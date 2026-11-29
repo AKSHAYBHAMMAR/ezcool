@@ -4,12 +4,13 @@ export interface BookingConfirmationEmailParams {
   bookingRef: string;
   customerName: string;
   customerEmail: string;
+  customerPhone?: string | null;
   serviceType: string;
-  systemType: string;
+  systemType?: string;
   preferredDate: string;
   arrivalWindow?: string | null;
   serviceAddress: string;
-  status: string;
+  status?: string;
 }
 
 export interface BookingStatusConfirmedEmailParams {
@@ -153,6 +154,7 @@ const COMMON_CSS = `
   .details-label { width: 38%; color: #64748b; font-weight: 500; }
   .details-value { width: 62%; color: #0f2744; font-weight: 600; text-align: right; }
   .status-pill { display: inline-block; padding: 3px 10px; background-color: #e0f2fe; color: #0369a1; border-radius: 100px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; }
+  .status-confirmed { background-color: #ecfdf5; color: #059669; border: 1px solid #a7f3d0; }
   .technician-box { background-color: #f0f9ff; border: 1px solid #bae6fd; border-radius: 10px; padding: 14px 16px; margin-bottom: 24px; }
   .technician-title { font-size: 11px; font-weight: 600; text-transform: uppercase; color: #0284c7; letter-spacing: 0.5px; margin: 0 0 4px 0; }
   .technician-name { font-size: 14px; font-weight: 700; color: #0f2744; margin: 0 0 2px 0; }
@@ -164,19 +166,19 @@ const COMMON_CSS = `
 `;
 
 /* ==============================================================================
-   1. Initial Booking Queued Confirmation Email
+   1. Initial Booking Confirmation Email
    ============================================================================== */
 
 function generateCreatedEmailHtml(params: BookingConfirmationEmailParams): string {
   const formattedDate = formatDate(params.preferredDate);
-  const arrival = params.arrivalWindow || 'Scheduled by Concierge Dispatch';
+  const statusDisplay = params.status || 'CONFIRMED';
 
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>EZCOOL Booking Received - ${params.bookingRef}</title>
+  <title>EZCOOL Booking Confirmed - ${params.bookingRef}</title>
   <style>${COMMON_CSS}</style>
 </head>
 <body>
@@ -188,20 +190,23 @@ function generateCreatedEmailHtml(params: BookingConfirmationEmailParams): strin
       </div>
       <div class="content">
         <div class="hero-text">
-          <h2 class="hero-title">Service Reservation Queued</h2>
-          <p class="hero-desc">Hello <strong>${escapeHtml(params.customerName)}</strong>, we have received your service request.</p>
+          <h2 class="hero-title">Service Reservation Confirmed</h2>
+          <p class="hero-desc" style="font-size: 14px; color: #334155; line-height: 1.6; margin: 12px 0 0 0;">
+            Your service reservation has been successfully confirmed! Our EZCOOL team has received your details and will contact you shortly to coordinate your service visit.
+          </p>
         </div>
         <div class="ref-badge">
           <div class="ref-label">Official Booking Reference</div>
           <div class="ref-code">${escapeHtml(params.bookingRef)}</div>
         </div>
         <table class="details-table" role="presentation">
-          <tr class="details-row"><td class="details-label">Service Type</td><td class="details-value">${escapeHtml(params.serviceType)}</td></tr>
-          <tr class="details-row"><td class="details-label">AC System Type</td><td class="details-value">${escapeHtml(params.systemType)}</td></tr>
-          <tr class="details-row"><td class="details-label">Preferred Date</td><td class="details-value">${escapeHtml(formattedDate)}</td></tr>
-          <tr class="details-row"><td class="details-label">Arrival Window</td><td class="details-value">${escapeHtml(arrival)}</td></tr>
+          <tr class="details-row"><td class="details-label">Customer Name</td><td class="details-value">${escapeHtml(params.customerName)}</td></tr>
+          <tr class="details-row"><td class="details-label">Contact Number</td><td class="details-value">${escapeHtml(params.customerPhone || 'Not provided')}</td></tr>
+          <tr class="details-row"><td class="details-label">Selected AC Service</td><td class="details-value">${escapeHtml(params.serviceType)}</td></tr>
+          <tr class="details-row"><td class="details-label">Email Address</td><td class="details-value">${escapeHtml(params.customerEmail)}</td></tr>
           <tr class="details-row"><td class="details-label">Service Address</td><td class="details-value">${escapeHtml(params.serviceAddress)}</td></tr>
-          <tr class="details-row"><td class="details-label">Status</td><td class="details-value"><span class="status-pill">${escapeHtml(params.status || 'QUEUED')}</span></td></tr>
+          <tr class="details-row"><td class="details-label">Preferred Service Date</td><td class="details-value">${escapeHtml(formattedDate)}</td></tr>
+          <tr class="details-row"><td class="details-label">Booking Status</td><td class="details-value"><span class="status-pill status-confirmed">${escapeHtml(statusDisplay)}</span></td></tr>
         </table>
         <p style="font-size: 13px; color: #64748b; line-height: 1.5; margin: 0; text-align: center;">
           Concierge support: <a href="mailto:support@ezcool.com">support@ezcool.com</a> | Call: <a href="tel:+18005553926">+1 800 555 3926</a>
@@ -219,22 +224,22 @@ function generateCreatedEmailHtml(params: BookingConfirmationEmailParams): strin
 
 function generateCreatedEmailText(params: BookingConfirmationEmailParams): string {
   const formattedDate = formatDate(params.preferredDate);
-  const arrival = params.arrivalWindow || 'Scheduled by Concierge Dispatch';
-  return `EZCOOL — Service Reservation Queued
+  const statusDisplay = params.status || 'CONFIRMED';
+  return `EZCOOL — Service Reservation Confirmed
 ==================================================
 Hello ${params.customerName},
 
-Thank you for choosing EZCOOL. Your air conditioning service reservation has been received.
+Your service reservation has been successfully confirmed! Our EZCOOL team has received your details and will contact you shortly to coordinate your service visit.
 
-BOOKING REFERENCE: ${params.bookingRef}
-- Service Type:    ${params.serviceType}
-- AC System:       ${params.systemType}
-- Preferred Date:  ${formattedDate}
-- Arrival Window:  ${arrival}
-- Service Address: ${params.serviceAddress}
-- Status:          ${params.status || 'QUEUED'}
-
-Our concierge team will review your booking and schedule technician dispatch shortly.
+BOOKING DETAILS:
+- Booking Reference:      ${params.bookingRef}
+- Customer Name:          ${params.customerName}
+- Contact Number:         ${params.customerPhone || 'Not provided'}
+- Selected AC Service:    ${params.serviceType}
+- Email Address:          ${params.customerEmail}
+- Service Address:        ${params.serviceAddress}
+- Preferred Service Date: ${formattedDate}
+- Booking Status:         ${statusDisplay}
 
 Concierge Support: support@ezcool.com | +1 800 555 3926
 EZCOOL — Architectural Climate Engineering
@@ -749,14 +754,14 @@ async function dispatchEmail(
    ============================================================================== */
 
 /**
- * 1. Initial reservation queued confirmation
+ * 1. Initial reservation confirmation
  */
 export async function sendBookingConfirmationEmail(
   params: BookingConfirmationEmailParams
 ): Promise<EmailDispatchResult> {
   return dispatchEmail(
     params.customerEmail,
-    `Booking Received: ${params.bookingRef} — EZCOOL AC Services`,
+    `Booking Confirmed: ${params.bookingRef} — EZCOOL AC Services`,
     generateCreatedEmailHtml(params),
     generateCreatedEmailText(params)
   );

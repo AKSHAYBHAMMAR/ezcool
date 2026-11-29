@@ -387,12 +387,13 @@ export async function PATCH(
               bookingRef: updatedBooking.booking_ref,
               customerName: updatedBooking.customer_name,
               customerEmail: updatedBooking.customer_email,
+              customerPhone: updatedBooking.customer_phone,
               serviceType: updatedBooking.service_type,
               systemType: updatedBooking.system_type,
               preferredDate: activeServiceDate,
               arrivalWindow: updatedBooking.arrival_window,
               serviceAddress: updatedBooking.service_address,
-              status: updatedBooking.status,
+              status: 'CONFIRMED',
             });
             break;
 
