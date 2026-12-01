@@ -1,15 +1,19 @@
-import { createServerClient, type CookieOptions } from '@supabase/ssr';
+import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
 import { Database } from '@/types/database';
 
+/**
+ * Creates a request-scoped Supabase SSR client using runtime server environment
+ * variables (preferring SUPABASE_URL / SUPABASE_ANON_KEY over NEXT_PUBLIC_*).
+ */
 export function createClient() {
   const supabaseUrl =
-    process.env.NEXT_PUBLIC_SUPABASE_URL ||
-    process.env.SUPABASE_URL ||
+    process.env.SUPABASE_URL?.trim() ||
+    process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() ||
     '';
   const supabaseAnonKey =
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-    process.env.SUPABASE_ANON_KEY ||
+    process.env.SUPABASE_ANON_KEY?.trim() ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() ||
     '';
 
   if (!supabaseUrl || !supabaseAnonKey) {
@@ -25,21 +29,21 @@ export function createClient() {
 
   return createServerClient<Database>(supabaseUrl, supabaseAnonKey, {
     cookies: {
-      get(name: string) {
-        return cookieStore?.get(name)?.value;
+      getAll() {
+        return cookieStore?.getAll() ?? [];
       },
-      set(name: string, value: string, options: CookieOptions) {
+      setAll(cookiesToSet) {
         try {
-          cookieStore?.set({ name, value, ...options });
-        } catch {
-          // Can be ignored if called from a Server Component
-        }
-      },
-      remove(name: string, options: CookieOptions) {
-        try {
-          cookieStore?.set({ name, value: '', ...options });
-        } catch {
-          // Can be ignored if called from a Server Component
+          cookiesToSet.forEach(({ name, value, options }) => {
+            cookieStore?.set(name, value, options);
+          });
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          if (message.includes('Cookies can only be modified in a Server Action or Route Handler')) {
+            return;
+          }
+          console.error('[Supabase SSR] Unexpected cookie write error:', message);
+          throw err;
         }
       },
     },

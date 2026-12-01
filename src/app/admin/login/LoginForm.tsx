@@ -1,15 +1,19 @@
 'use client';
 
 import { FormEvent, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { LockKeyhole, Mail, ShieldCheck } from 'lucide-react';
-import { createClient } from '@/lib/supabase/client';
+import { loginOwnerAction } from './actions';
 
-export default function LoginForm({ ownerEmail }: { ownerEmail: string }) {
-  const router = useRouter();
+export default function LoginForm({
+  ownerEmail,
+  initialError = '',
+}: {
+  ownerEmail: string;
+  initialError?: string;
+}) {
   const [email, setEmail] = useState(ownerEmail);
   const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
+  const [error, setError] = useState(initialError);
   const [loading, setLoading] = useState(false);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -17,35 +21,17 @@ export default function LoginForm({ ownerEmail }: { ownerEmail: string }) {
     setError('');
     setLoading(true);
 
-    const supabase = createClient();
-    if (!supabase) {
-      setError('Authentication is not configured. Please contact the site administrator.');
+    try {
+      const formData = new FormData(event.currentTarget);
+      const result = await loginOwnerAction({ error: '' }, formData);
+      if (result?.error) {
+        setError(result.error);
+        setLoading(false);
+      }
+    } catch {
+      setError('Unable to sign in right now. Please try again.');
       setLoading(false);
-      return;
     }
-
-    const normalizedEmail = email.trim().toLowerCase();
-    if (normalizedEmail !== ownerEmail.trim().toLowerCase()) {
-      setError('This account is not authorized to access the EZCOOL admin dashboard.');
-      setLoading(false);
-      return;
-    }
-
-    const { error: signInError } = await supabase.auth.signInWithPassword({
-      email: normalizedEmail,
-      password,
-    });
-
-    if (signInError) {
-      setError(signInError.message === 'Invalid login credentials'
-        ? 'Incorrect email or password.'
-        : signInError.message);
-      setLoading(false);
-      return;
-    }
-
-    router.replace('/admin');
-    router.refresh();
   }
 
   return (
@@ -69,7 +55,7 @@ export default function LoginForm({ ownerEmail }: { ownerEmail: string }) {
             <label htmlFor="admin-email" className="mb-2 block text-sm font-semibold text-slate-700">Owner email</label>
             <div className="relative">
               <Mail className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
-              <input id="admin-email" type="email" autoComplete="username" required value={email}
+              <input id="admin-email" name="email" type="email" autoComplete="username" required value={email}
                 onChange={(event) => setEmail(event.target.value)}
                 className="w-full rounded-xl border border-slate-200 bg-slate-50 py-3 pl-10 pr-4 text-sm text-slate-800 outline-none transition focus:border-sky-400 focus:ring-4 focus:ring-sky-100"
               />
@@ -80,7 +66,7 @@ export default function LoginForm({ ownerEmail }: { ownerEmail: string }) {
             <label htmlFor="admin-password" className="mb-2 block text-sm font-semibold text-slate-700">Password</label>
             <div className="relative">
               <LockKeyhole className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
-              <input id="admin-password" type="password" autoComplete="current-password" required value={password}
+              <input id="admin-password" name="password" type="password" autoComplete="current-password" required value={password}
                 onChange={(event) => setPassword(event.target.value)}
                 className="w-full rounded-xl border border-slate-200 bg-slate-50 py-3 pl-10 pr-4 text-sm text-slate-800 outline-none transition focus:border-sky-400 focus:ring-4 focus:ring-sky-100"
                 placeholder="Enter your password"

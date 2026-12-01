@@ -1,26 +1,39 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { LogOut } from 'lucide-react';
-import { createClient } from '@/lib/supabase/client';
+import { signOutOwnerAction } from './login/actions';
 
 export default function AdminSignOut() {
-  const router = useRouter();
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
 
   async function signOut() {
+    setError('');
     setLoading(true);
-    const supabase = createClient();
-    if (supabase) await supabase.auth.signOut();
-    router.replace('/admin/login');
-    router.refresh();
+    try {
+      const result = await signOutOwnerAction();
+      if (result?.error) {
+        setError(result.error);
+        setLoading(false);
+      }
+    } catch {
+      setError('Unable to sign out right now. Please try again.');
+      setLoading(false);
+    }
   }
 
   return (
-    <button type="button" onClick={signOut} disabled={loading}
-      className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50">
-      <LogOut size={14} /> {loading ? 'Signing out…' : 'Sign out'}
-    </button>
+    <div>
+      <button type="button" onClick={signOut} disabled={loading}
+        className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50">
+        <LogOut size={14} /> {loading ? 'Signing out…' : 'Sign out'}
+      </button>
+      {error && (
+        <p role="alert" className="mt-2 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-medium text-rose-700">
+          {error}
+        </p>
+      )}
+    </div>
   );
 }

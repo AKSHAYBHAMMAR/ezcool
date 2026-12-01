@@ -1,12 +1,19 @@
 import { redirect } from 'next/navigation';
+import { createClient } from '@/lib/supabase/server';
 import LoginForm from './LoginForm';
+
+export const dynamic = 'force-dynamic';
 
 export const metadata = {
   title: 'Owner Login | EZCOOL',
   robots: { index: false, follow: false },
 };
 
-export default function AdminLoginPage() {
+export default async function AdminLoginPage({
+  searchParams,
+}: {
+  searchParams?: { error?: string };
+}) {
   const ownerEmail = process.env.ADMIN_OWNER_EMAIL?.trim().toLowerCase();
 
   if (!ownerEmail) {
@@ -20,5 +27,22 @@ export default function AdminLoginPage() {
     );
   }
 
-  return <LoginForm ownerEmail={ownerEmail} />;
+  let initialError =
+    searchParams?.error === 'unauthorized'
+      ? 'This account is not authorized to access the EZCOOL admin dashboard.'
+      : '';
+
+  const supabase = createClient();
+  if (supabase) {
+    const { data } = await supabase.auth.getUser();
+    const currentEmail = data?.user?.email?.trim().toLowerCase();
+    if (currentEmail && currentEmail === ownerEmail) {
+      redirect('/admin');
+    }
+    if (currentEmail && currentEmail !== ownerEmail && !initialError) {
+      initialError = 'This account is not authorized to access the EZCOOL admin dashboard.';
+    }
+  }
+
+  return <LoginForm ownerEmail={ownerEmail} initialError={initialError} />;
 }
