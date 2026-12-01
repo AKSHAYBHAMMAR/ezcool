@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from 'next';
-import { Space_Grotesk, Inter, JetBrains_Mono } from 'next/font/google';
+import localFont from 'next/font/local';
 import './globals.css';
 
 export const viewport: Viewport = {
@@ -10,23 +10,27 @@ export const viewport: Viewport = {
   themeColor: '#0284c7',
 };
 
-const spaceGrotesk = Space_Grotesk({
-  subsets: ['latin'],
+const spaceGrotesk = localFont({
+  src: './fonts/space-grotesk-latin.woff2',
   variable: '--font-space-grotesk',
-  weight: ['300', '400', '500', '600', '700'],
+  weight: '300 700',
+  style: 'normal',
   display: 'swap',
 });
 
-const inter = Inter({
-  subsets: ['latin'],
+const inter = localFont({
+  src: './fonts/inter-latin.woff2',
   variable: '--font-inter',
+  weight: '100 900',
+  style: 'normal',
   display: 'swap',
 });
 
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ['latin'],
+const jetbrainsMono = localFont({
+  src: './fonts/jetbrains-mono-latin.woff2',
   variable: '--font-jetbrains-mono',
-  weight: ['400', '500'],
+  weight: '400 500',
+  style: 'normal',
   display: 'swap',
 });
 
