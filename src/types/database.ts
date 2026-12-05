@@ -14,7 +14,7 @@ export type BookingStatus =
   | 'cancelled'
   | 'in_progress'; // Preserved for backwards compatibility with historical records
 
-export type EmailStatus = 'pending' | 'sent' | 'failed';
+export type EmailStatus = 'pending' | 'sent' | 'failed' | 'uncertain';
 
 export type NotificationType =
   | 'booking_created'
@@ -24,7 +24,7 @@ export type NotificationType =
   | 'status_completed'
   | 'status_cancelled';
 
-export type NotificationStatus = 'pending' | 'sent' | 'failed';
+export type NotificationStatus = 'pending' | 'sent' | 'failed' | 'uncertain';
 
 export type ServiceType =
   | 'General AC Servicing'
@@ -70,6 +70,7 @@ export interface Booking {
   email_sent_at?: string | null;
   email_message_id?: string | null;
   email_error?: string | null;
+  technician_id?: string | null;
   technician_name?: string | null;
   technician_phone?: string | null;
   assigned_technician?: string | null;
@@ -96,6 +97,7 @@ export interface BookingInsert {
   email_sent_at?: string | null;
   email_message_id?: string | null;
   email_error?: string | null;
+  technician_id?: string | null;
   technician_name?: string | null;
   technician_phone?: string | null;
   assigned_technician?: string | null;
@@ -121,6 +123,7 @@ export interface BookingUpdate {
   email_sent_at?: string | null;
   email_message_id?: string | null;
   email_error?: string | null;
+  technician_id?: string | null;
   technician_name?: string | null;
   technician_phone?: string | null;
   assigned_technician?: string | null;
@@ -140,6 +143,8 @@ export interface BookingNotification {
   provider_message_id?: string | null;
   error_message?: string | null;
   service_date?: string | null;
+  claimed_at?: string | null;
+  attempt_count?: number;
   created_at: string;
   sent_at?: string | null;
 }
@@ -154,6 +159,8 @@ export interface BookingNotificationInsert {
   provider_message_id?: string | null;
   error_message?: string | null;
   service_date?: string | null;
+  claimed_at?: string | null;
+  attempt_count?: number;
   created_at?: string;
   sent_at?: string | null;
 }
@@ -167,7 +174,43 @@ export interface BookingNotificationUpdate {
   provider_message_id?: string | null;
   error_message?: string | null;
   service_date?: string | null;
+  claimed_at?: string | null;
+  attempt_count?: number;
   sent_at?: string | null;
+}
+
+export interface Technician {
+  id: string;
+  name: string;
+  phone: string;
+  email?: string | null;
+  specialization?: string | null;
+  is_active: boolean;
+  notes?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TechnicianInsert {
+  id?: string;
+  name: string;
+  phone: string;
+  email?: string | null;
+  specialization?: string | null;
+  is_active?: boolean;
+  notes?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface TechnicianUpdate {
+  name?: string;
+  phone?: string;
+  email?: string | null;
+  specialization?: string | null;
+  is_active?: boolean;
+  notes?: string | null;
+  updated_at?: string;
 }
 
 export interface Database {
@@ -182,6 +225,11 @@ export interface Database {
         Row: BookingNotification;
         Insert: BookingNotificationInsert;
         Update: BookingNotificationUpdate;
+      };
+      technicians: {
+        Row: Technician;
+        Insert: TechnicianInsert;
+        Update: TechnicianUpdate;
       };
     };
     Views: {

@@ -5,13 +5,11 @@ import { LockKeyhole, Mail, ShieldCheck } from 'lucide-react';
 import { loginOwnerAction } from './actions';
 
 export default function LoginForm({
-  ownerEmail,
   initialError = '',
 }: {
-  ownerEmail: string;
   initialError?: string;
 }) {
-  const [email, setEmail] = useState(ownerEmail);
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState(initialError);
   const [loading, setLoading] = useState(false);
@@ -50,13 +48,14 @@ export default function LoginForm({
         <h1 className="text-2xl font-bold text-[#0f2744]">Welcome back</h1>
         <p className="mt-2 text-sm leading-6 text-slate-500">Sign in with your authorized owner account to manage EZCOOL.</p>
 
-        <form onSubmit={handleSubmit} className="mt-7 space-y-5">
+        <form onSubmit={handleSubmit} autoComplete="off" className="mt-7 space-y-5">
           <div>
             <label htmlFor="admin-email" className="mb-2 block text-sm font-semibold text-slate-700">Owner email</label>
             <div className="relative">
               <Mail className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
-              <input id="admin-email" name="email" type="email" autoComplete="username" required value={email}
+              <input id="admin-email" name="email" type="email" autoComplete="off" required value={email}
                 onChange={(event) => setEmail(event.target.value)}
+                placeholder="Enter owner email"
                 className="w-full rounded-xl border border-slate-200 bg-slate-50 py-3 pl-10 pr-4 text-sm text-slate-800 outline-none transition focus:border-sky-400 focus:ring-4 focus:ring-sky-100"
               />
             </div>
@@ -66,7 +65,7 @@ export default function LoginForm({
             <label htmlFor="admin-password" className="mb-2 block text-sm font-semibold text-slate-700">Password</label>
             <div className="relative">
               <LockKeyhole className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
-              <input id="admin-password" name="password" type="password" autoComplete="current-password" required value={password}
+              <input id="admin-password" name="password" type="password" autoComplete="new-password" required value={password}
                 onChange={(event) => setPassword(event.target.value)}
                 className="w-full rounded-xl border border-slate-200 bg-slate-50 py-3 pl-10 pr-4 text-sm text-slate-800 outline-none transition focus:border-sky-400 focus:ring-4 focus:ring-sky-100"
                 placeholder="Enter your password"

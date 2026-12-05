@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import Module from 'node:module';
 import path from 'node:path';
 
@@ -415,6 +416,71 @@ test('missing Supabase configuration during logout returns error without redirec
     assert.deepEqual(res, { error: 'Authentication is not configured. Unable to sign out.' });
     assert.equal(activeState.signOutCalls, 0);
     assert.equal(activeState.cookieJar.get('sb-access-token')?.value, 'mock-jwt-token');
+  } finally {
+    process.env = prevEnv;
+  }
+});
+
+test('LoginForm initializes email and password blank without exposing ownerEmail prop', () => {
+  const loginFormPath = path.resolve(__dirname, '../../..', 'src/app/admin/login/LoginForm.tsx');
+  const resolvedPath = fs.existsSync(loginFormPath)
+    ? loginFormPath
+    : path.resolve(process.cwd(), 'src/app/admin/login/LoginForm.tsx');
+  const source = fs.readFileSync(resolvedPath, 'utf8');
+
+  assert.equal(source.includes('ownerEmail'), false);
+  assert.match(source, /useState\(''\)/);
+  assert.match(source, /autoComplete="off"/);
+});
+
+test('verifyAdminApiRequest strictly enforces SSR owner session and isolated script auth prevents non-owner escalation', async () => {
+  activeState = createFreshState();
+  const prevEnv = { ...process.env };
+
+  try {
+    process.env.ADMIN_OWNER_EMAIL = 'akshaybhammer662@gmail.com';
+    process.env.SUPABASE_URL = 'https://server-runtime.supabase.co';
+    process.env.SUPABASE_ANON_KEY = 'server-anon-key';
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-service-role-secret';
+
+    const { verifyAdminApiRequest, verifyBookingsAdminAccess } = await import('../src/lib/admin-auth');
+    const makeReq = (headers: Record<string, string> = {}) =>
+      ({
+        headers: new Headers(headers),
+      }) as unknown as import('next/server').NextRequest;
+
+    // 1. No session -> 401 (even if service-role header sent to browser-only verifyAdminApiRequest)
+    const unauth = await verifyAdminApiRequest();
+    assert.equal(unauth.authorized, false);
+    assert.equal(unauth.status, 401);
+
+    // 2. Non-owner session -> 403 on both helpers (even with service-role header!)
+    activeState.cookieJar.set('sb-access-token', { name: 'sb-access-token', value: 'other-jwt' });
+    activeState.getUserResult = { data: { user: { email: 'nonowner@example.com' } }, error: null };
+    const forbidden = await verifyAdminApiRequest();
+    assert.equal(forbidden.authorized, false);
+    assert.equal(forbidden.status, 403);
+
+    const noEscalation = await verifyBookingsAdminAccess(
+      makeReq({ authorization: 'Bearer test-service-role-secret' })
+    );
+    assert.equal(noEscalation.authorized, false);
+    assert.equal(noEscalation.status, 403);
+
+    // 3. Valid owner session -> 200 (session)
+    activeState.getUserResult = { data: { user: { email: 'akshaybhammer662@gmail.com' } }, error: null };
+    const okSession = await verifyAdminApiRequest();
+    assert.equal(okSession.authorized, true);
+    assert.equal(okSession.status, 200);
+    assert.equal(okSession.via, 'session');
+
+    // 4. Server-to-server script key without browser session -> 200 on verifyBookingsAdminAccess
+    activeState.cookieJar.clear();
+    const okKey = await verifyBookingsAdminAccess(
+      makeReq({ authorization: 'Bearer test-service-role-secret' })
+    );
+    assert.equal(okKey.authorized, true);
+    assert.equal(okKey.via, 'service_key');
   } finally {
     process.env = prevEnv;
   }

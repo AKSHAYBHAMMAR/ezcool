@@ -1,8 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { sendBookingConfirmationEmail } from '@/lib/email';
+import { verifyBookingsAdminAccess } from '@/lib/admin-auth';
+import {
+  sendBookingConfirmationEmail,
+  isAmbiguousProviderError,
+  EmailDispatchResult,
+} from '@/lib/email';
+import { finalizeNotificationDispatch } from '@/lib/notification-dispatch';
+import { getKolkataDateTime } from '@/lib/timezone';
 import { ServiceType, SystemConfiguration, BookingStatus } from '@/types/database';
 import { mapToLegacyServiceEnum, resolveServiceType } from '@/lib/service-types';
+
+const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
 const VALID_SERVICES: string[] = [
   'General AC Servicing',
@@ -81,9 +90,23 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (!preferred_date || isNaN(Date.parse(preferred_date))) {
+    if (
+      !preferred_date ||
+      typeof preferred_date !== 'string' ||
+      !ISO_DATE_REGEX.test(preferred_date.trim()) ||
+      isNaN(Date.parse(preferred_date.trim()))
+    ) {
       return NextResponse.json(
-        { error: 'Please select a valid preferred service date.' },
+        { error: 'Please select a valid preferred service date (YYYY-MM-DD).' },
+        { status: 400 }
+      );
+    }
+
+    const normalizedDate = preferred_date.trim();
+    const { dateStr: kolkataToday } = getKolkataDateTime();
+    if (normalizedDate < kolkataToday) {
+      return NextResponse.json(
+        { error: 'Preferred service date cannot be in the past.' },
         { status: 400 }
       );
     }
@@ -128,7 +151,37 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 4. Insert into Supabase with automatic enum-fallback resilience
+    // 4. Duplicate booking prevention for active reservations (phone + date + service)
+    const fallbackServiceEnum = mapToLegacyServiceEnum(resolvedServiceType);
+    const { data: activeMatches, error: dupCheckErr } = await (adminClient as any)
+      .from('bookings')
+      .select('id, booking_ref, service_type, preferred_date, status')
+      .eq('customer_phone', cleanPhone)
+      .eq('preferred_date', normalizedDate)
+      .in('status', ['queued', 'confirmed', 'technician_assigned']);
+
+    if (!dupCheckErr && Array.isArray(activeMatches)) {
+      const duplicate = activeMatches.find(
+        (existing: any) =>
+          existing.service_type === resolvedServiceType ||
+          (resolvedServiceType !== fallbackServiceEnum &&
+            existing.service_type === fallbackServiceEnum &&
+            String(existing.booking_ref || '').length > 0)
+      );
+
+      if (duplicate) {
+        return NextResponse.json(
+          {
+            error: `An active reservation (${duplicate.booking_ref}) is already scheduled for this mobile number, service, and date.`,
+            duplicate: true,
+            existing_booking_ref: duplicate.booking_ref,
+          },
+          { status: 409 }
+        );
+      }
+    }
+
+    // 5. Insert into Supabase with automatic enum-fallback resilience
     // Attempts direct insert with the customer's selected service_type. If the database
     // table still enforces the legacy PostgreSQL enum, automatically retries with the
     // compatible base enum category and preserves the exact service requested in notes.
@@ -139,7 +192,7 @@ export async function POST(request: NextRequest) {
       service_address: sanitizedAddress,
       service_type: resolvedServiceType,
       system_type: resolvedSystemType,
-      preferred_date,
+      preferred_date: normalizedDate,
       arrival_window: resolvedArrivalWindow,
       status: 'queued',
       email_status: 'pending',
@@ -214,72 +267,74 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 4. Attempt confirmation email delivery only AFTER database insert succeeds
-    const emailResult = await sendBookingConfirmationEmail({
-      bookingRef: savedBooking.booking_ref,
-      customerName: savedBooking.customer_name,
-      customerEmail: savedBooking.customer_email,
-      customerPhone: savedBooking.customer_phone,
-      serviceType: savedBooking.service_type,
-      systemType: savedBooking.system_type,
-      preferredDate: savedBooking.preferred_date,
-      arrivalWindow: savedBooking.arrival_window,
-      serviceAddress: savedBooking.service_address,
-      status: 'CONFIRMED',
+    // 4. Claim initial audit notification before attempting provider dispatch
+    let initialNotificationId: string | null = null;
+    try {
+      const { data: notifPending } = await (adminClient as any)
+        .from('booking_notifications')
+        .insert({
+          booking_id: savedBooking.id,
+          booking_ref: savedBooking.booking_ref,
+          notification_type: 'booking_created',
+          recipient_email: savedBooking.customer_email,
+          notification_status: 'pending',
+          claimed_at: new Date().toISOString(),
+          attempt_count: 1,
+        })
+        .select()
+        .single();
+      initialNotificationId = notifPending?.id ?? null;
+    } catch {
+      // Non-fatal if notification audit table has not been migrated yet
+    }
+
+    // Attempt confirmation email delivery only AFTER database insert succeeds
+    let emailResult: EmailDispatchResult;
+    try {
+      emailResult = await sendBookingConfirmationEmail({
+        bookingRef: savedBooking.booking_ref,
+        customerName: savedBooking.customer_name,
+        customerEmail: savedBooking.customer_email,
+        customerPhone: savedBooking.customer_phone,
+        serviceType: savedBooking.service_type,
+        systemType: savedBooking.system_type,
+        preferredDate: savedBooking.preferred_date,
+        arrivalWindow: savedBooking.arrival_window,
+        serviceAddress: savedBooking.service_address,
+        status: 'CONFIRMED',
+      });
+    } catch (emailErr) {
+      emailResult = {
+        success: false,
+        uncertain: isAmbiguousProviderError(emailErr),
+        error: emailErr instanceof Error ? emailErr.message : 'Unexpected failure during email dispatch.',
+      };
+    }
+
+    // 5. Record final email delivery status ('sent' | 'uncertain' | 'failed') in Supabase
+    const finalized = await finalizeNotificationDispatch(adminClient, {
+      recordId: initialNotificationId,
+      bookingId: savedBooking.id,
+      dispatchRes: emailResult,
+      syncBookingEmailStatus: true,
     });
 
-    // 5. Record email delivery status in Supabase
-    if (emailResult.success) {
-      const sentAt = new Date().toISOString();
-      await (adminClient as any)
-        .from('bookings')
-        .update({
-          email_status: 'sent',
-          email_sent_at: sentAt,
-          email_message_id: emailResult.messageId || null,
-          email_error: null,
-        })
-        .eq('id', savedBooking.id);
-
-      savedBooking.email_status = 'sent';
-      savedBooking.email_sent_at = sentAt;
+    savedBooking.email_status = finalized.status;
+    if (finalized.status === 'sent') {
+      savedBooking.email_sent_at = finalized.notification?.sent_at || new Date().toISOString();
       savedBooking.email_message_id = emailResult.messageId;
-
-      // Also log to booking_notifications table if present
-      try {
-        await (adminClient as any).from('booking_notifications').insert({
-          booking_id: savedBooking.id,
-          booking_ref: savedBooking.booking_ref,
-          notification_type: 'booking_created',
-          recipient_email: savedBooking.customer_email,
-          notification_status: 'sent',
-          provider_message_id: emailResult.messageId || null,
-          sent_at: sentAt,
-        });
-      } catch {}
     } else {
-      await (adminClient as any)
-        .from('bookings')
-        .update({
-          email_status: 'failed',
-          email_error: emailResult.error || 'Delivery failed',
-        })
-        .eq('id', savedBooking.id);
-
-      savedBooking.email_status = 'failed';
-      savedBooking.email_error = emailResult.error;
-
-      try {
-        await (adminClient as any).from('booking_notifications').insert({
-          booking_id: savedBooking.id,
-          booking_ref: savedBooking.booking_ref,
-          notification_type: 'booking_created',
-          recipient_email: savedBooking.customer_email,
-          notification_status: 'failed',
-          error_message: emailResult.error || 'Delivery failed',
-        });
-      } catch {}
+      savedBooking.email_error = finalized.errorMessage;
     }
+
+    const emailSent = finalized.status === 'sent';
+    const emailMessage = emailSent
+      ? 'Confirmation receipt emailed successfully.'
+      : finalized.status === 'uncertain'
+        ? 'Email delivery status is uncertain due to a provider timeout; our dispatch team will verify delivery.'
+        : (finalized.errorMessage?.includes('verify a domain') || finalized.errorMessage?.includes('testing email')
+          ? 'Email delivery restricted: Resend testing domain (onboarding@resend.dev) can only deliver to the verified account email. Verify a custom domain at resend.com/domains for universal delivery.'
+          : (finalized.errorMessage || 'Confirmation email could not be sent.'));
 
     // 6. Return response containing persisted booking and email delivery status
     return NextResponse.json(
@@ -301,14 +356,10 @@ export async function POST(request: NextRequest) {
           created_at: savedBooking.created_at,
         },
         emailDelivery: {
-          sent: emailResult.success,
+          sent: emailSent,
           status: savedBooking.email_status,
-          message: emailResult.success
-            ? 'Confirmation receipt emailed successfully.'
-            : (emailResult.error?.includes('verify a domain') || emailResult.error?.includes('testing email')
-              ? 'Email delivery restricted: Resend testing domain (onboarding@resend.dev) can only deliver to the verified account email. Verify a custom domain at resend.com/domains for universal delivery.'
-              : (emailResult.error || 'Confirmation email could not be sent.')),
-          error: emailResult.error || null,
+          message: emailMessage,
+          error: finalized.errorMessage || null,
         },
         message: 'Service reservation queued successfully.',
       },
@@ -325,18 +376,11 @@ export async function POST(request: NextRequest) {
 
 export async function GET(request: NextRequest) {
   try {
-    const authHeader = request.headers.get('authorization') || '';
-    const adminApiKey = request.headers.get('x-admin-key') || '';
-    const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
-
-    const isAuthorized =
-      Boolean(serviceRoleKey) &&
-      (authHeader === `Bearer ${serviceRoleKey}` || adminApiKey === serviceRoleKey);
-
-    if (!isAuthorized) {
+    const auth = await verifyBookingsAdminAccess(request);
+    if (!auth.authorized) {
       return NextResponse.json(
-        { error: 'Unauthorized. Public access to customer booking records is restricted.' },
-        { status: 401 }
+        { error: auth.error || 'Unauthorized. Public access to customer booking records is restricted.' },
+        { status: auth.status }
       );
     }
 
@@ -349,21 +393,31 @@ export async function GET(request: NextRequest) {
     }
 
     const { searchParams } = new URL(request.url);
-    const limit = Math.min(parseInt(searchParams.get('limit') || '50', 10), 100);
+    const limit = Math.min(Math.max(parseInt(searchParams.get('limit') || '100', 10) || 100, 1), 250);
     const status = searchParams.get('status');
+    const serviceType = searchParams.get('service_type');
+    const date = searchParams.get('date');
+    const sort = searchParams.get('sort') === 'oldest' ? 'oldest' : 'newest';
+    const q = searchParams.get('q')?.trim().toLowerCase() || '';
     const includeNotifications = searchParams.get('include_notifications') === 'true';
 
     let query = (adminClient as any)
       .from('bookings')
       .select('*')
-      .order('created_at', { ascending: false })
+      .order('created_at', { ascending: sort === 'oldest' })
       .limit(limit);
 
-    if (status) {
+    if (status && status !== 'all') {
       query = query.eq('status', status as BookingStatus);
     }
+    if (serviceType && serviceType !== 'all') {
+      query = query.eq('service_type', serviceType);
+    }
+    if (date) {
+      query = query.or(`preferred_date.eq.${date},scheduled_service_date.eq.${date}`);
+    }
 
-    const { data: bookingsData, error } = await query;
+    const { data: rawBookings, error } = await query;
 
     if (error) {
       console.error('Failed to fetch bookings:', error);
@@ -372,6 +426,15 @@ export async function GET(request: NextRequest) {
         { status: 500 }
       );
     }
+
+    const bookingsData = q
+      ? (rawBookings || []).filter((b: any) =>
+          String(b.booking_ref || '').toLowerCase().includes(q) ||
+          String(b.customer_name || '').toLowerCase().includes(q) ||
+          String(b.customer_phone || '').toLowerCase().includes(q) ||
+          String(b.customer_email || '').toLowerCase().includes(q)
+        )
+      : (rawBookings || []);
 
     let notificationsMap: Record<string, any[]> = {};
     if (includeNotifications && bookingsData && bookingsData.length > 0) {

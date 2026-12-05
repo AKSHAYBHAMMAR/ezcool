@@ -44,5 +44,5 @@ export default async function AdminLoginPage({
     }
   }
 
-  return <LoginForm ownerEmail={ownerEmail} initialError={initialError} />;
+  return <LoginForm initialError={initialError} />;
 }
