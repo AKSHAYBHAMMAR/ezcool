@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { createClient } from '@/lib/supabase/server';
+import { verifyBookingsAdminAccess } from '@/lib/admin-auth';
 import {
   sendBookingConfirmationEmail,
   sendBookingStatusConfirmedEmail,
@@ -9,10 +9,26 @@ import {
   sendBookingCompletedEmail,
   sendBookingCancellationEmail,
   isDeliverableCustomerEmail,
+  isAmbiguousProviderError,
   EmailDispatchResult,
 } from '@/lib/email';
+import {
+  claimNotificationAttempt,
+  finalizeNotificationDispatch,
+} from '@/lib/notification-dispatch';
 import { BookingStatus, NotificationType } from '@/types/database';
 import { getKolkataDateTime } from '@/lib/timezone';
+
+const RETRYABLE_NOTIFICATION_TYPES: NotificationType[] = [
+  'booking_created',
+  'status_confirmed',
+  'technician_assigned',
+  'service_day_reminder',
+  'status_completed',
+  'status_cancelled',
+];
+
+const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
 const VALID_STATUSES: BookingStatus[] = [
   'queued',
@@ -49,12 +65,8 @@ export async function GET(
     const { searchParams } = new URL(request.url);
     const phone = searchParams.get('phone')?.replace(/\D/g, '');
 
-    const authHeader = request.headers.get('authorization') || '';
-    const adminApiKey = request.headers.get('x-admin-key') || '';
-    const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
-    const isAdmin =
-      Boolean(serviceRoleKey) &&
-      (authHeader === `Bearer ${serviceRoleKey}` || adminApiKey === serviceRoleKey);
+    const adminAuth = await verifyBookingsAdminAccess(request);
+    const isAdmin = adminAuth.authorized;
 
     // If not authenticated as admin, require customer phone verification
     if (!isAdmin && (!phone || phone.length !== 10)) {
@@ -65,16 +77,15 @@ export async function GET(
     }
 
     const adminClient = createAdminClient();
-    const supabase: any = adminClient || createClient();
 
-    if (!supabase) {
+    if (!adminClient) {
       return NextResponse.json(
         { error: 'Database service is currently unconfigured.' },
         { status: 503 }
       );
     }
 
-    let query = supabase
+    let query = (adminClient as any)
       .from('bookings')
       .select('*')
       .eq('booking_ref', bookingRef);
@@ -98,6 +109,27 @@ export async function GET(
         { error: 'No matching booking found for this reference.' },
         { status: 404 }
       );
+    }
+
+    if (!isAdmin) {
+      return NextResponse.json({
+        success: true,
+        booking: {
+          booking_ref: data.booking_ref,
+          customer_name: data.customer_name,
+          service_type: data.service_type,
+          system_type: data.system_type,
+          preferred_date: data.preferred_date,
+          scheduled_service_date: data.scheduled_service_date ?? null,
+          arrival_window: data.arrival_window ?? null,
+          status: data.status,
+          technician_name: data.technician_name || data.assigned_technician || null,
+          technician_phone: data.technician_phone ?? null,
+          cancellation_reason: data.status === 'cancelled' ? (data.cancellation_reason ?? null) : null,
+          created_at: data.created_at,
+          updated_at: data.updated_at,
+        },
+      });
     }
 
     return NextResponse.json({ success: true, booking: data });
@@ -129,19 +161,12 @@ export async function PATCH(
       );
     }
 
-    // 1. Authenticate administrative request
-    const authHeader = request.headers.get('authorization') || '';
-    const adminApiKey = request.headers.get('x-admin-key') || '';
-    const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
-
-    const isAuthorized =
-      Boolean(serviceRoleKey) &&
-      (authHeader === `Bearer ${serviceRoleKey}` || adminApiKey === serviceRoleKey);
-
-    if (!isAuthorized) {
+    // 1. Authenticate administrative request via owner Supabase session (or isolated script key)
+    const auth = await verifyBookingsAdminAccess(request);
+    if (!auth.authorized) {
       return NextResponse.json(
-        { error: 'Unauthorized. Administrative credentials are required to modify booking records.' },
-        { status: 401 }
+        { error: auth.error || 'Unauthorized. Administrative credentials are required to modify booking records.' },
+        { status: auth.status }
       );
     }
 
@@ -154,12 +179,13 @@ export async function PATCH(
       );
     }
 
-    // 3. Parse and validate payload
+    // 3. Parse and validate payload (strict field allowlist to prevent mass assignment)
     const body = await request.json().catch(() => ({}));
     const {
       status,
       notes,
       service_type,
+      technician_id,
       technician_name,
       technician_phone,
       assigned_technician,
@@ -167,6 +193,7 @@ export async function PATCH(
       service_date,
       cancellation_reason,
       retry_notification,
+      retry_notification_type,
     } = body;
 
     if (status !== undefined && !VALID_STATUSES.includes(status)) {
@@ -174,6 +201,49 @@ export async function PATCH(
         { error: `Invalid booking status. Allowed: ${VALID_STATUSES.join(', ')}` },
         { status: 400 }
       );
+    }
+
+    if (
+      retry_notification_type !== undefined &&
+      !RETRYABLE_NOTIFICATION_TYPES.includes(retry_notification_type)
+    ) {
+      return NextResponse.json(
+        { error: 'Invalid notification type for retry.' },
+        { status: 400 }
+      );
+    }
+
+    const resolvedServiceDateInput =
+      scheduled_service_date !== undefined ? scheduled_service_date : service_date;
+    if (
+      resolvedServiceDateInput !== undefined &&
+      resolvedServiceDateInput !== null &&
+      String(resolvedServiceDateInput).trim() !== ''
+    ) {
+      const dateText = String(resolvedServiceDateInput).trim();
+      if (!ISO_DATE_REGEX.test(dateText) || isNaN(Date.parse(dateText))) {
+        return NextResponse.json(
+          { error: 'Scheduled service date must be a valid date (YYYY-MM-DD).' },
+          { status: 400 }
+        );
+      }
+    }
+
+    let cleanedTechPhone: string | null | undefined = undefined;
+    if (technician_phone !== undefined) {
+      const rawPhone = technician_phone ? String(technician_phone).trim() : '';
+      if (!rawPhone) {
+        cleanedTechPhone = null;
+      } else {
+        const digits = rawPhone.replace(/\D/g, '');
+        if (digits.length !== 10) {
+          return NextResponse.json(
+            { error: 'Technician phone number must be a valid 10-digit mobile number.' },
+            { status: 400 }
+          );
+        }
+        cleanedTechPhone = digits;
+      }
     }
 
     // 4. Fetch existing booking
@@ -206,40 +276,131 @@ export async function PATCH(
       );
     }
 
-    // 6. Update booking in database
+    if (nextStatus === 'cancelled' && currentStatus !== 'cancelled') {
+      const reasonText =
+        cancellation_reason !== undefined
+          ? String(cancellation_reason || '').trim()
+          : String(currentBooking.cancellation_reason || '').trim();
+      if (reasonText.length < 3) {
+        return NextResponse.json(
+          { error: 'Please provide a cancellation reason (minimum 3 characters).' },
+          { status: 400 }
+        );
+      }
+    }
+
+    // 6. Build sanitized update payload
     const updatePayload: Record<string, any> = {
       updated_at: new Date().toISOString(),
     };
     if (status) updatePayload.status = status;
-    if (notes !== undefined) updatePayload.notes = notes ? String(notes).trim() : null;
+    if (notes !== undefined) {
+      const cleanNotes = notes ? String(notes).trim() : '';
+      updatePayload.notes = cleanNotes ? cleanNotes.slice(0, 1000) : null;
+    }
 
-    const resolvedTechName =
+    let resolvedTechName =
       technician_name !== undefined
-        ? (technician_name ? String(technician_name).trim() : null)
-        : (assigned_technician !== undefined ? (assigned_technician ? String(assigned_technician).trim() : null) : undefined);
+        ? (technician_name ? String(technician_name).trim().slice(0, 120) : null)
+        : (assigned_technician !== undefined
+            ? (assigned_technician ? String(assigned_technician).trim().slice(0, 120) : null)
+            : undefined);
+
+    if (technician_id !== undefined) {
+      if (!technician_id) {
+        updatePayload.technician_id = null;
+      } else {
+        const { data: techRecord, error: techErr } = await (adminClient as any)
+          .from('technicians')
+          .select('id, name, phone, is_active')
+          .eq('id', String(technician_id).trim())
+          .maybeSingle();
+
+        if (techErr) {
+          return NextResponse.json(
+            { error: 'Unable to look up technician record.' },
+            { status: 500 }
+          );
+        }
+        if (!techRecord) {
+          return NextResponse.json(
+            { error: 'Selected technician does not exist.' },
+            { status: 404 }
+          );
+        }
+        if (!techRecord.is_active) {
+          return NextResponse.json(
+            { error: 'Selected technician is currently inactive and cannot be assigned.' },
+            { status: 400 }
+          );
+        }
+        if (
+          resolvedTechName !== undefined &&
+          resolvedTechName !== null &&
+          resolvedTechName.toLowerCase() !== String(techRecord.name).trim().toLowerCase()
+        ) {
+          return NextResponse.json(
+            { error: 'Provided technician name conflicts with the selected technician record.' },
+            { status: 400 }
+          );
+        }
+        if (
+          cleanedTechPhone !== undefined &&
+          cleanedTechPhone !== null &&
+          cleanedTechPhone !== String(techRecord.phone).replace(/\D/g, '')
+        ) {
+          return NextResponse.json(
+            { error: 'Provided technician phone conflicts with the selected technician record.' },
+            { status: 400 }
+          );
+        }
+
+        updatePayload.technician_id = techRecord.id;
+        resolvedTechName = techRecord.name;
+        cleanedTechPhone = techRecord.phone;
+      }
+    }
+
+    if (
+      nextStatus === 'technician_assigned' &&
+      !(resolvedTechName ?? currentBooking.technician_name ?? currentBooking.assigned_technician)
+    ) {
+      return NextResponse.json(
+        { error: 'Please provide or select a technician before assigning.' },
+        { status: 400 }
+      );
+    }
 
     if (resolvedTechName !== undefined) {
       updatePayload.technician_name = resolvedTechName;
       updatePayload.assigned_technician = resolvedTechName;
     }
 
-    if (technician_phone !== undefined) {
-      updatePayload.technician_phone = technician_phone ? String(technician_phone).trim() : null;
+    if (cleanedTechPhone !== undefined) {
+      updatePayload.technician_phone = cleanedTechPhone;
     }
 
-    const resolvedServiceDate = scheduled_service_date || service_date;
-    if (resolvedServiceDate !== undefined) {
-      updatePayload.scheduled_service_date = resolvedServiceDate ? String(resolvedServiceDate).trim() : null;
+    if (resolvedServiceDateInput !== undefined) {
+      updatePayload.scheduled_service_date = resolvedServiceDateInput
+        ? String(resolvedServiceDateInput).trim()
+        : null;
     }
 
     if (cancellation_reason !== undefined) {
       updatePayload.cancellation_reason = cancellation_reason
-        ? String(cancellation_reason).trim()
+        ? String(cancellation_reason).trim().slice(0, 500)
         : null;
     }
 
     if (service_type !== undefined) {
-      updatePayload.service_type = String(service_type).trim();
+      const cleanService = String(service_type).trim();
+      if (!cleanService || cleanService.length > 150) {
+        return NextResponse.json(
+          { error: 'Service type must be between 1 and 150 characters.' },
+          { status: 400 }
+        );
+      }
+      updatePayload.service_type = cleanService;
     }
 
     const { data: updatedBooking, error: updateError } = await (adminClient as any)
@@ -278,7 +439,9 @@ export async function PATCH(
     } else if (isTechAssignmentUpdate) {
       notificationType = 'technician_assigned';
     } else if (retry_notification === true) {
-      if (nextStatus === 'queued') notificationType = 'booking_created';
+      if (retry_notification_type) {
+        notificationType = retry_notification_type;
+      } else if (nextStatus === 'queued') notificationType = 'booking_created';
       else if (nextStatus === 'confirmed') notificationType = 'status_confirmed';
       else if (nextStatus === 'technician_assigned') notificationType = 'technician_assigned';
       else if (nextStatus === 'completed') notificationType = 'status_completed';
@@ -286,7 +449,13 @@ export async function PATCH(
     }
 
     // 8. Dispatch Primary Notification with Idempotency Constraints
-    let notificationResult = {
+    let notificationResult: {
+      sent: boolean;
+      skipped: boolean;
+      notification_type: NotificationType | null;
+      notification_status?: string;
+      message: string;
+    } = {
       sent: false,
       skipped: true,
       notification_type: notificationType,
@@ -309,18 +478,7 @@ export async function PATCH(
         console.warn('Could not query booking_notifications table:', checkErr);
       }
 
-      if (
-        existingNotification &&
-        existingNotification.notification_status === 'sent' &&
-        !retry_notification
-      ) {
-        notificationResult = {
-          sent: false,
-          skipped: true,
-          notification_type: notificationType,
-          message: `Notification '${notificationType}' was already sent on ${existingNotification.sent_at}. Duplicate dispatch prevented.`,
-        };
-      } else if (!isDeliverableCustomerEmail(updatedBooking.customer_email)) {
+      if (!isDeliverableCustomerEmail(updatedBooking.customer_email)) {
         notificationResult = {
           sent: false,
           skipped: true,
@@ -337,179 +495,168 @@ export async function PATCH(
               recipient_email: updatedBooking.customer_email || 'missing@ezcool.local',
               notification_status: 'failed',
               error_message: 'Legacy or placeholder email skipped',
+              claimed_at: null,
+              attempt_count: 1,
             });
           }
         } catch {
           // Ignore table insert error if migration pending
         }
       } else {
-        let notificationRecordId = existingNotification?.id;
-        try {
-          if (!existingNotification) {
-            const { data: insertedNotif, error: lockError } = await (adminClient as any)
-              .from('booking_notifications')
-              .insert({
-                booking_id: updatedBooking.id,
-                booking_ref: updatedBooking.booking_ref,
-                notification_type: notificationType,
-                recipient_email: updatedBooking.customer_email,
-                notification_status: 'pending',
-              })
-              .select()
-              .single();
-
-            if (lockError && lockError.code === '23505') {
-              return NextResponse.json({
-                success: true,
-                booking: updatedBooking,
-                notification: {
-                  sent: false,
-                  skipped: true,
-                  message: 'Concurrent notification locked by database constraint.',
-                },
-                message: 'Booking status updated successfully.',
-              });
-            }
-            notificationRecordId = insertedNotif?.id;
-          }
-        } catch (lockErr) {
-          console.warn('Audit lock insert error:', lockErr);
-        }
-
-        // Dispatch email via Resend
-        let dispatchRes: EmailDispatchResult;
-        const activeServiceDate =
-          updatedBooking.scheduled_service_date || updatedBooking.preferred_date;
-
-        switch (notificationType) {
-          case 'booking_created':
-            dispatchRes = await sendBookingConfirmationEmail({
-              bookingRef: updatedBooking.booking_ref,
-              customerName: updatedBooking.customer_name,
-              customerEmail: updatedBooking.customer_email,
-              customerPhone: updatedBooking.customer_phone,
-              serviceType: updatedBooking.service_type,
-              systemType: updatedBooking.system_type,
-              preferredDate: activeServiceDate,
-              arrivalWindow: updatedBooking.arrival_window,
-              serviceAddress: updatedBooking.service_address,
-              status: 'CONFIRMED',
-            });
-            break;
-
-          case 'status_confirmed':
-            dispatchRes = await sendBookingStatusConfirmedEmail({
-              bookingRef: updatedBooking.booking_ref,
-              customerName: updatedBooking.customer_name,
-              customerEmail: updatedBooking.customer_email,
-              serviceType: updatedBooking.service_type,
-              systemType: updatedBooking.system_type,
-              preferredDate: activeServiceDate,
-              arrivalWindow: updatedBooking.arrival_window,
-              serviceAddress: updatedBooking.service_address,
-              assignedTechnician: updatedBooking.technician_name || updatedBooking.assigned_technician,
-              notes: updatedBooking.notes,
-            });
-            break;
-
-          case 'technician_assigned':
-            dispatchRes = await sendTechnicianAssignedEmail({
-              bookingRef: updatedBooking.booking_ref,
-              customerName: updatedBooking.customer_name,
-              customerEmail: updatedBooking.customer_email,
-              serviceType: updatedBooking.service_type,
-              systemType: updatedBooking.system_type,
-              serviceDate: activeServiceDate,
-              serviceAddress: updatedBooking.service_address,
-              technicianName: updatedBooking.technician_name || updatedBooking.assigned_technician || 'Certified EZCOOL Specialist',
-              technicianPhone: updatedBooking.technician_phone,
-              arrivalWindow: updatedBooking.arrival_window,
-              notes: updatedBooking.notes,
-            });
-            break;
-
-          case 'status_completed':
-            dispatchRes = await sendBookingCompletedEmail({
-              bookingRef: updatedBooking.booking_ref,
-              customerName: updatedBooking.customer_name,
-              customerEmail: updatedBooking.customer_email,
-              serviceType: updatedBooking.service_type,
-              systemType: updatedBooking.system_type,
-              serviceDate: activeServiceDate,
-              serviceAddress: updatedBooking.service_address,
-              technicianName: updatedBooking.technician_name || updatedBooking.assigned_technician,
-              notes: updatedBooking.notes,
-            });
-            break;
-
-          case 'status_cancelled':
-          default:
-            dispatchRes = await sendBookingCancellationEmail({
-              bookingRef: updatedBooking.booking_ref,
-              customerName: updatedBooking.customer_name,
-              customerEmail: updatedBooking.customer_email,
-              serviceType: updatedBooking.service_type,
-              systemType: updatedBooking.system_type,
-              preferredDate: activeServiceDate,
-              arrivalWindow: updatedBooking.arrival_window,
-              cancellationReason: updatedBooking.cancellation_reason,
-            });
-            break;
-        }
-
-        if (dispatchRes.success) {
-          const sentAt = new Date().toISOString();
-          try {
-            if (notificationRecordId) {
-              await (adminClient as any)
-                .from('booking_notifications')
-                .update({
-                  notification_status: 'sent',
-                  sent_at: sentAt,
-                  provider_message_id: dispatchRes.messageId || null,
-                  error_message: null,
-                })
-                .eq('id', notificationRecordId);
-            }
-            await (adminClient as any)
-              .from('bookings')
-              .update({ email_status: 'sent', email_sent_at: sentAt, email_message_id: dispatchRes.messageId || null })
-              .eq('id', updatedBooking.id);
-          } catch (dbUpdateErr) {
-            console.error('Error updating notification status in DB:', dbUpdateErr);
-          }
-
-          notificationResult = {
-            sent: true,
-            skipped: false,
+        const claim = await claimNotificationAttempt(adminClient, {
+          existingNotification,
+          insertPayload: {
+            booking_id: updatedBooking.id,
+            booking_ref: updatedBooking.booking_ref,
             notification_type: notificationType,
-            message: 'Status notification email dispatched successfully.',
+            recipient_email: updatedBooking.customer_email,
+          },
+          syncBookingEmailStatus: true,
+        });
+
+        if (!claim.claimed) {
+          const skipMessages: Record<string, string> = {
+            already_sent: `Notification '${notificationType}' was already sent on ${claim.notification?.sent_at || 'earlier attempt'}. Duplicate dispatch prevented.`,
+            stale_recovered_uncertain: `Previous '${notificationType}' pending claim expired (>5 minutes) and is now 'uncertain'. Reconcile against Resend logs before resending.`,
+            uncertain_requires_reconciliation: `Notification '${notificationType}' has status 'uncertain'. Reconcile against Resend logs before resending.`,
+            already_pending: `Notification '${notificationType}' is currently in progress. Concurrent dispatch prevented.`,
+            concurrent_claim: `Concurrent '${notificationType}' dispatch already claimed by another request.`,
+            db_error: `Unable to claim '${notificationType}' notification lock: ${claim.error || 'database error'}.`,
           };
-        } else {
-          try {
-            if (notificationRecordId) {
-              await (adminClient as any)
-                .from('booking_notifications')
-                .update({
-                  notification_status: 'failed',
-                  error_message: dispatchRes.error || 'Delivery failed',
-                })
-                .eq('id', notificationRecordId);
-            }
-            await (adminClient as any)
-              .from('bookings')
-              .update({ email_status: 'failed', email_error: dispatchRes.error || 'Delivery failed' })
-              .eq('id', updatedBooking.id);
-          } catch (dbUpdateErr) {
-            console.error('Error updating failed notification status in DB:', dbUpdateErr);
-          }
 
           notificationResult = {
             sent: false,
-            skipped: false,
+            skipped: true,
             notification_type: notificationType,
-            message: `Email dispatch failed: ${dispatchRes.error || 'Unknown provider error'}`,
+            ...(claim.notification?.notification_status
+              ? { notification_status: claim.notification.notification_status }
+              : {}),
+            message: skipMessages[claim.reason || 'concurrent_claim'],
           };
+        } else {
+          const notificationRecordId = claim.notification?.id;
+
+          // Dispatch email via Resend
+          let dispatchRes: EmailDispatchResult;
+          const activeServiceDate =
+            updatedBooking.scheduled_service_date || updatedBooking.preferred_date;
+
+          try {
+            switch (notificationType) {
+              case 'booking_created':
+                dispatchRes = await sendBookingConfirmationEmail({
+                  bookingRef: updatedBooking.booking_ref,
+                  customerName: updatedBooking.customer_name,
+                  customerEmail: updatedBooking.customer_email,
+                  customerPhone: updatedBooking.customer_phone,
+                  serviceType: updatedBooking.service_type,
+                  systemType: updatedBooking.system_type,
+                  preferredDate: activeServiceDate,
+                  arrivalWindow: updatedBooking.arrival_window,
+                  serviceAddress: updatedBooking.service_address,
+                  status: 'CONFIRMED',
+                });
+                break;
+
+              case 'status_confirmed':
+                dispatchRes = await sendBookingStatusConfirmedEmail({
+                  bookingRef: updatedBooking.booking_ref,
+                  customerName: updatedBooking.customer_name,
+                  customerEmail: updatedBooking.customer_email,
+                  serviceType: updatedBooking.service_type,
+                  systemType: updatedBooking.system_type,
+                  preferredDate: activeServiceDate,
+                  arrivalWindow: updatedBooking.arrival_window,
+                  serviceAddress: updatedBooking.service_address,
+                  assignedTechnician: updatedBooking.technician_name || updatedBooking.assigned_technician,
+                  notes: updatedBooking.notes,
+                });
+                break;
+
+              case 'technician_assigned':
+                dispatchRes = await sendTechnicianAssignedEmail({
+                  bookingRef: updatedBooking.booking_ref,
+                  customerName: updatedBooking.customer_name,
+                  customerEmail: updatedBooking.customer_email,
+                  serviceType: updatedBooking.service_type,
+                  systemType: updatedBooking.system_type,
+                  serviceDate: activeServiceDate,
+                  serviceAddress: updatedBooking.service_address,
+                  technicianName: updatedBooking.technician_name || updatedBooking.assigned_technician || 'Certified EZCOOL Specialist',
+                  technicianPhone: updatedBooking.technician_phone,
+                  arrivalWindow: updatedBooking.arrival_window,
+                  notes: updatedBooking.notes,
+                });
+                break;
+
+              case 'status_completed':
+                dispatchRes = await sendBookingCompletedEmail({
+                  bookingRef: updatedBooking.booking_ref,
+                  customerName: updatedBooking.customer_name,
+                  customerEmail: updatedBooking.customer_email,
+                  serviceType: updatedBooking.service_type,
+                  systemType: updatedBooking.system_type,
+                  serviceDate: activeServiceDate,
+                  serviceAddress: updatedBooking.service_address,
+                  technicianName: updatedBooking.technician_name || updatedBooking.assigned_technician,
+                  notes: updatedBooking.notes,
+                });
+                break;
+
+              case 'status_cancelled':
+              default:
+                dispatchRes = await sendBookingCancellationEmail({
+                  bookingRef: updatedBooking.booking_ref,
+                  customerName: updatedBooking.customer_name,
+                  customerEmail: updatedBooking.customer_email,
+                  serviceType: updatedBooking.service_type,
+                  systemType: updatedBooking.system_type,
+                  preferredDate: activeServiceDate,
+                  arrivalWindow: updatedBooking.arrival_window,
+                  cancellationReason: updatedBooking.cancellation_reason,
+                });
+                break;
+            }
+          } catch (dispatchErr) {
+            dispatchRes = {
+              success: false,
+              uncertain: isAmbiguousProviderError(dispatchErr),
+              error: dispatchErr instanceof Error ? dispatchErr.message : 'Unexpected provider error.',
+            };
+          }
+
+          const finalized = await finalizeNotificationDispatch(adminClient, {
+            recordId: notificationRecordId,
+            bookingId: updatedBooking.id,
+            dispatchRes,
+            syncBookingEmailStatus: true,
+          });
+
+          if (finalized.status === 'sent') {
+            notificationResult = {
+              sent: true,
+              skipped: false,
+              notification_type: notificationType,
+              notification_status: 'sent',
+              message: 'Status notification email dispatched successfully.',
+            };
+          } else if (finalized.status === 'uncertain') {
+            notificationResult = {
+              sent: false,
+              skipped: false,
+              notification_type: notificationType,
+              notification_status: 'uncertain',
+              message: `Email delivery uncertain (verify Resend logs before retrying): ${finalized.errorMessage}`,
+            };
+          } else {
+            notificationResult = {
+              sent: false,
+              skipped: false,
+              notification_type: notificationType,
+              notification_status: 'failed',
+              message: `Email dispatch failed: ${finalized.errorMessage}`,
+            };
+          }
         }
       }
     }
@@ -542,89 +689,81 @@ export async function PATCH(
           // Table check
         }
 
-        if (existingReminder && existingReminder.notification_status === 'sent') {
+        const remClaim = await claimNotificationAttempt(adminClient, {
+          existingNotification: existingReminder,
+          insertPayload: {
+            booking_id: updatedBooking.id,
+            booking_ref: updatedBooking.booking_ref,
+            notification_type: 'service_day_reminder',
+            recipient_email: updatedBooking.customer_email,
+            service_date: kolkataToday,
+          },
+          syncBookingEmailStatus: false,
+        });
+
+        if (!remClaim.claimed) {
           reminderResult = {
             sent: false,
             skipped: true,
-            message: 'Service-day reminder was already sent for today.',
+            notification_status: remClaim.notification?.notification_status,
+            message:
+              remClaim.reason === 'already_sent'
+                ? 'Service-day reminder was already sent for today.'
+                : remClaim.reason === 'stale_recovered_uncertain' ||
+                    remClaim.reason === 'uncertain_requires_reconciliation'
+                  ? "Service-day reminder status is 'uncertain' and requires owner reconciliation."
+                  : 'Concurrent service-day reminder dispatch prevented.',
           };
         } else {
-          // Dispatch immediate reminder
-          let reminderRecordId = existingReminder?.id;
+          let remDispatch: EmailDispatchResult;
           try {
-            if (!existingReminder) {
-              const { data: insertedRem } = await (adminClient as any)
-                .from('booking_notifications')
-                .insert({
-                  booking_id: updatedBooking.id,
-                  booking_ref: updatedBooking.booking_ref,
-                  notification_type: 'service_day_reminder',
-                  recipient_email: updatedBooking.customer_email,
-                  notification_status: 'pending',
-                  service_date: kolkataToday,
-                })
-                .select()
-                .single();
-              reminderRecordId = insertedRem?.id;
-            }
-          } catch (remLockErr) {
-            console.warn('Reminder lock insert error:', remLockErr);
+            remDispatch = await sendServiceDayReminderEmail({
+              bookingRef: updatedBooking.booking_ref,
+              customerName: updatedBooking.customer_name,
+              customerEmail: updatedBooking.customer_email,
+              serviceType: updatedBooking.service_type,
+              systemType: updatedBooking.system_type,
+              serviceDate: kolkataToday,
+              serviceAddress: updatedBooking.service_address,
+              technicianName: updatedBooking.technician_name || updatedBooking.assigned_technician,
+              technicianPhone: updatedBooking.technician_phone,
+              arrivalWindow: updatedBooking.arrival_window,
+            });
+          } catch (remErr) {
+            remDispatch = {
+              success: false,
+              uncertain: isAmbiguousProviderError(remErr),
+              error: remErr instanceof Error ? remErr.message : 'Unexpected provider error.',
+            };
           }
 
-          const remDispatch = await sendServiceDayReminderEmail({
-            bookingRef: updatedBooking.booking_ref,
-            customerName: updatedBooking.customer_name,
-            customerEmail: updatedBooking.customer_email,
-            serviceType: updatedBooking.service_type,
-            systemType: updatedBooking.system_type,
-            serviceDate: kolkataToday,
-            serviceAddress: updatedBooking.service_address,
-            technicianName: updatedBooking.technician_name || updatedBooking.assigned_technician,
-            technicianPhone: updatedBooking.technician_phone,
-            arrivalWindow: updatedBooking.arrival_window,
+          const remFinalized = await finalizeNotificationDispatch(adminClient, {
+            recordId: remClaim.notification?.id,
+            bookingId: updatedBooking.id,
+            dispatchRes: remDispatch,
+            syncBookingEmailStatus: false,
           });
 
-          if (remDispatch.success) {
-            const sentAt = new Date().toISOString();
-            try {
-              if (reminderRecordId) {
-                await (adminClient as any)
-                  .from('booking_notifications')
-                  .update({
-                    notification_status: 'sent',
-                    sent_at: sentAt,
-                    provider_message_id: remDispatch.messageId || null,
-                  })
-                  .eq('id', reminderRecordId);
-              }
-            } catch (remDbErr) {
-              console.error('Error updating reminder sent status:', remDbErr);
-            }
-
+          if (remFinalized.status === 'sent') {
             reminderResult = {
               sent: true,
               skipped: false,
+              notification_status: 'sent',
               message: 'Immediate service-day reminder sent successfully (assigned after 8:00 AM IST on service date).',
             };
-          } else {
-            try {
-              if (reminderRecordId) {
-                await (adminClient as any)
-                  .from('booking_notifications')
-                  .update({
-                    notification_status: 'failed',
-                    error_message: remDispatch.error || 'Failed',
-                  })
-                  .eq('id', reminderRecordId);
-              }
-            } catch (remDbErr) {
-              console.error('Error updating reminder failed status:', remDbErr);
-            }
-
+          } else if (remFinalized.status === 'uncertain') {
             reminderResult = {
               sent: false,
               skipped: false,
-              message: `Immediate service-day reminder failed: ${remDispatch.error}`,
+              notification_status: 'uncertain',
+              message: `Immediate service-day reminder delivery uncertain: ${remFinalized.errorMessage}`,
+            };
+          } else {
+            reminderResult = {
+              sent: false,
+              skipped: false,
+              notification_status: 'failed',
+              message: `Immediate service-day reminder failed: ${remFinalized.errorMessage}`,
             };
           }
         }

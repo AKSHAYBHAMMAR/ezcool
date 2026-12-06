@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import Link from 'next/link';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -14,6 +15,7 @@ export default function BookingSection() {
   const [date, setDate] = useState('');
   const [bookingSuccess, setBookingSuccess] = useState(false);
   const [bookingRef, setBookingRef] = useState('');
+  const [bookingStatus, setBookingStatus] = useState('queued');
   const [emailDeliveryStatus, setEmailDeliveryStatus] = useState<{
     sent: boolean;
     message: string;
@@ -21,8 +23,8 @@ export default function BookingSection() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
-  // Minimum selectable date: today in local browser
-  const todayStr = new Date().toISOString().split('T')[0];
+  // Minimum selectable date: today in local browser calendar
+  const todayStr = new Intl.DateTimeFormat('en-CA').format(new Date());
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -116,6 +118,7 @@ export default function BookingSection() {
       }
 
       setBookingRef(confirmedRef);
+      setBookingStatus(String(data.booking?.status || 'queued'));
       setEmailDeliveryStatus({
         sent: Boolean(data.emailDelivery?.sent),
         message: data.emailDelivery?.message || (data.emailDelivery?.sent ? 'Confirmation email sent.' : 'Confirmation notification recorded.'),
@@ -140,6 +143,7 @@ export default function BookingSection() {
     setAddress('');
     setDate('');
     setBookingRef('');
+    setBookingStatus('queued');
     setEmailDeliveryStatus(null);
     setSubmitError(null);
     setIsSubmitting(false);
@@ -192,6 +196,15 @@ export default function BookingSection() {
             </span>
             <span className="font-semibold">Call Us</span>
           </a>
+          <Link
+            className="inline-flex items-center justify-center gap-2.5 px-5 xs:px-6 sm:px-8 py-3.5 sm:py-4 rounded-full bg-white/95 hover:bg-white text-[#0284c7] border border-[#bae6fd] font-headline text-xs xs:text-sm tracking-tight transition-all duration-300 shadow-sm hover:border-[#0284c7] hover:shadow-md active:scale-95 min-h-[48px]"
+            href="/track-service"
+          >
+            <span className="material-symbols-outlined text-[#0284c7] text-[18px]">
+              track_changes
+            </span>
+            <span className="font-semibold">Track Your Service</span>
+          </Link>
         </div>
 
         {/* Interactive Booking Console */}
@@ -254,7 +267,9 @@ export default function BookingSection() {
                 </div>
                 <div className="flex justify-between gap-2">
                   <span className="text-[#627d98]">STATUS:</span>
-                  <span className="text-emerald-600 font-semibold text-right">CONFIRMED</span>
+                  <span className="text-[#0284c7] font-semibold text-right uppercase">
+                    {bookingStatus.replaceAll('_', ' ')}
+                  </span>
                 </div>
               </div>
 
@@ -265,8 +280,8 @@ export default function BookingSection() {
                     info
                   </span>
                   <span className="font-sans leading-relaxed">
-                    Your service reservation has been successfully confirmed! Your booking reference is{' '}
-                    <strong className="font-semibold text-[#0f2744]">{bookingRef}</strong>. Our EZCOOL team has received your details and will contact you shortly to coordinate your service visit.
+                    Your service reservation has been queued! Your booking reference is{' '}
+                    <strong className="font-semibold text-[#0f2744]">{bookingRef}</strong>. Our EZCOOL team has received your details and will contact you shortly to confirm your visit.
                     {emailDeliveryStatus?.sent && (
                       <span className="block mt-1.5 text-[#0369a1] font-medium">
                         A confirmation receipt has also been emailed to <strong>{email}</strong>.
@@ -276,13 +291,21 @@ export default function BookingSection() {
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={handleReset}
-                className="min-h-[44px] px-6 py-2.5 rounded-full bg-white hover:bg-[#e0f2fe] text-[#0284c7] border border-[#d0e6f7] font-mono text-xs font-semibold transition-colors shadow-sm"
-              >
-                Schedule Another Visit
-              </button>
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                <Link
+                  href={`/track-service?ref=${encodeURIComponent(bookingRef)}`}
+                  className="min-h-[44px] inline-flex items-center px-5 py-2.5 rounded-full bg-[#e0f2fe] hover:bg-[#bae6fd] text-[#0369a1] font-mono text-xs font-semibold transition-colors"
+                >
+                  Track Your Service
+                </Link>
+                <button
+                  type="button"
+                  onClick={handleReset}
+                  className="min-h-[44px] px-6 py-2.5 rounded-full bg-white hover:bg-[#e0f2fe] text-[#0284c7] border border-[#d0e6f7] font-mono text-xs font-semibold transition-colors shadow-sm"
+                >
+                  Schedule Another Visit
+                </button>
+              </div>
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4 xs:space-y-5 sm:space-y-6">
@@ -476,6 +499,16 @@ export default function BookingSection() {
                   {isSubmitting ? 'progress_activity' : 'arrow_forward'}
                 </span>
               </button>
+
+              <p className="text-center font-sans text-xs text-[#486581] pt-1">
+                Already booked?{' '}
+                <Link
+                  href="/track-service"
+                  className="font-semibold text-[#0284c7] hover:text-[#0369a1] hover:underline"
+                >
+                  Track your service
+                </Link>
+              </p>
             </form>
           )}
         </div>

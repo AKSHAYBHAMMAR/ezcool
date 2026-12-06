@@ -3,8 +3,13 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import {
   sendServiceDayReminderEmail,
   isDeliverableCustomerEmail,
+  isAmbiguousProviderError,
   EmailDispatchResult,
 } from '@/lib/email';
+import {
+  claimNotificationAttempt,
+  finalizeNotificationDispatch,
+} from '@/lib/notification-dispatch';
 import { getKolkataDateTime } from '@/lib/timezone';
 
 /**
@@ -77,9 +82,10 @@ async function processServiceDayReminders(request: NextRequest) {
     let sentCount = 0;
     let skippedCount = 0;
     let failedCount = 0;
+    let uncertainCount = 0;
     const summaries: Array<{
       bookingRef: string;
-      status: 'sent' | 'skipped' | 'failed';
+      status: 'sent' | 'skipped' | 'failed' | 'uncertain';
       reason?: string;
       messageId?: string;
     }> = [];
@@ -96,7 +102,7 @@ async function processServiceDayReminders(request: NextRequest) {
         continue;
       }
 
-      // 2. Idempotency check: has reminder already been sent for today?
+      // 2. Lookup existing reminder audit record for today
       let existingNotification: any = null;
       try {
         const { data: existing } = await (adminClient as any)
@@ -111,106 +117,89 @@ async function processServiceDayReminders(request: NextRequest) {
         console.warn('[Cron Reminders] Check audit query failed:', err);
       }
 
-      if (existingNotification && existingNotification.notification_status === 'sent') {
+      // 3. Atomically claim dispatch lock (prevents concurrent reminder & recovers >5m stale claims -> 'uncertain')
+      const claim = await claimNotificationAttempt(adminClient, {
+        existingNotification,
+        insertPayload: {
+          booking_id: booking.id,
+          booking_ref: booking.booking_ref,
+          notification_type: 'service_day_reminder',
+          recipient_email: booking.customer_email,
+          service_date: kolkataToday,
+        },
+        syncBookingEmailStatus: false,
+      });
+
+      if (!claim.claimed) {
         skippedCount++;
+        const reasonMap: Record<string, string> = {
+          already_sent: `Reminder already sent on ${claim.notification?.sent_at || 'earlier run'}`,
+          stale_recovered_uncertain: "Stale pending claim (>5m) moved to 'uncertain'; owner reconciliation required.",
+          uncertain_requires_reconciliation: "Reminder status is 'uncertain'; owner reconciliation required.",
+          already_pending: 'Reminder dispatch is currently in progress.',
+          concurrent_claim: 'Locked by concurrent cron or immediate reminder dispatcher.',
+          db_error: `Database claim error: ${claim.error || 'unknown error'}`,
+        };
         summaries.push({
           bookingRef: booking.booking_ref,
           status: 'skipped',
-          reason: `Reminder already sent on ${existingNotification.sent_at}`,
+          reason: reasonMap[claim.reason || 'concurrent_claim'],
         });
         continue;
       }
 
-      // 3. Reserve audit record lock with unique constraint
-      let recordId = existingNotification?.id;
-      if (!existingNotification) {
-        try {
-          const { data: inserted, error: lockErr } = await (adminClient as any)
-            .from('booking_notifications')
-            .insert({
-              booking_id: booking.id,
-              booking_ref: booking.booking_ref,
-              notification_type: 'service_day_reminder',
-              recipient_email: booking.customer_email,
-              notification_status: 'pending',
-              service_date: kolkataToday,
-            })
-            .select()
-            .single();
-
-          if (lockErr && lockErr.code === '23505') {
-            skippedCount++;
-            summaries.push({
-              bookingRef: booking.booking_ref,
-              status: 'skipped',
-              reason: 'Locked by concurrent cron or reminder dispatcher.',
-            });
-            continue;
-          }
-          recordId = inserted?.id;
-        } catch (lockEx) {
-          console.warn('[Cron Reminders] Lock exception:', lockEx);
-        }
-      }
+      const recordId = claim.notification?.id;
 
       // 4. Send email
-      const dispatchResult: EmailDispatchResult = await sendServiceDayReminderEmail({
-        bookingRef: booking.booking_ref,
-        customerName: booking.customer_name,
-        customerEmail: booking.customer_email,
-        serviceType: booking.service_type,
-        systemType: booking.system_type,
-        serviceDate: kolkataToday,
-        serviceAddress: booking.service_address,
-        technicianName: booking.technician_name || booking.assigned_technician,
-        technicianPhone: booking.technician_phone,
-        arrivalWindow: booking.arrival_window,
+      let dispatchResult: EmailDispatchResult;
+      try {
+        dispatchResult = await sendServiceDayReminderEmail({
+          bookingRef: booking.booking_ref,
+          customerName: booking.customer_name,
+          customerEmail: booking.customer_email,
+          serviceType: booking.service_type,
+          systemType: booking.system_type,
+          serviceDate: kolkataToday,
+          serviceAddress: booking.service_address,
+          technicianName: booking.technician_name || booking.assigned_technician,
+          technicianPhone: booking.technician_phone,
+          arrivalWindow: booking.arrival_window,
+        });
+      } catch (err) {
+        dispatchResult = {
+          success: false,
+          uncertain: isAmbiguousProviderError(err),
+          error: err instanceof Error ? err.message : 'Unexpected provider error.',
+        };
+      }
+
+      const finalized = await finalizeNotificationDispatch(adminClient, {
+        recordId,
+        bookingId: booking.id,
+        dispatchRes: dispatchResult,
+        syncBookingEmailStatus: false,
       });
 
-      if (dispatchResult.success) {
+      if (finalized.status === 'sent') {
         sentCount++;
-        const sentAt = new Date().toISOString();
-        try {
-          if (recordId) {
-            await (adminClient as any)
-              .from('booking_notifications')
-              .update({
-                notification_status: 'sent',
-                sent_at: sentAt,
-                provider_message_id: dispatchResult.messageId || null,
-                error_message: null,
-              })
-              .eq('id', recordId);
-          }
-        } catch (dbErr) {
-          console.error('[Cron Reminders] DB update sent error:', dbErr);
-        }
-
         summaries.push({
           bookingRef: booking.booking_ref,
           status: 'sent',
           messageId: dispatchResult.messageId,
         });
+      } else if (finalized.status === 'uncertain') {
+        uncertainCount++;
+        summaries.push({
+          bookingRef: booking.booking_ref,
+          status: 'uncertain',
+          reason: finalized.errorMessage || undefined,
+        });
       } else {
         failedCount++;
-        try {
-          if (recordId) {
-            await (adminClient as any)
-              .from('booking_notifications')
-              .update({
-                notification_status: 'failed',
-                error_message: dispatchResult.error || 'Failed to dispatch',
-              })
-              .eq('id', recordId);
-          }
-        } catch (dbErr) {
-          console.error('[Cron Reminders] DB update failed error:', dbErr);
-        }
-
         summaries.push({
           bookingRef: booking.booking_ref,
           status: 'failed',
-          reason: dispatchResult.error,
+          reason: finalized.errorMessage || undefined,
         });
       }
     }
@@ -223,6 +212,7 @@ async function processServiceDayReminders(request: NextRequest) {
       sent_count: sentCount,
       skipped_count: skippedCount,
       failed_count: failedCount,
+      uncertain_count: uncertainCount,
       results: summaries,
     });
   } catch (err: unknown) {

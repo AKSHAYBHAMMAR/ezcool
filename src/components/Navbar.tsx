@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import Link from 'next/link';
 
 const navItems = [
   { label: 'Home', href: '#hero', sectionId: 'hero' },
@@ -200,6 +201,16 @@ export default function Navbar() {
                 </a>
               );
             })}
+            <Link
+              href="/track-service"
+              className={`px-2.5 md:px-3 lg:px-3.5 py-1.5 md:py-2 rounded-full text-xs lg:text-[13px] font-mono tracking-wider uppercase transition-all duration-200 whitespace-nowrap ${
+                scrolled
+                  ? 'text-[#0284c7] font-semibold bg-[#e0f2fe]/80 hover:bg-[#bae6fd] border border-[#bae6fd]'
+                  : 'text-white font-semibold bg-white/15 hover:bg-white/25 border border-white/30 [text-shadow:_0_1px_3px_rgba(0,0,0,0.65)]'
+              }`}
+            >
+              Track Service
+            </Link>
           </nav>
 
           {/* Mobile Menu Button with 44px tap target */}
@@ -249,6 +260,14 @@ export default function Navbar() {
                   </a>
                 );
               })}
+              <Link
+                href="/track-service"
+                onClick={() => setMobileMenuOpen(false)}
+                className="min-h-[44px] py-2.5 px-3.5 rounded-xl flex items-center justify-between transition-colors text-[#0284c7] bg-[#e0f2fe]/70 hover:bg-[#bae6fd]/60 font-semibold"
+              >
+                <span>Track Your Service</span>
+                <span className="material-symbols-outlined text-[16px]">arrow_forward</span>
+              </Link>
             </nav>
           </div>
         )}

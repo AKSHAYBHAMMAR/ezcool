@@ -81,6 +81,7 @@ export interface EmailDispatchResult {
   messageId?: string;
   error?: string;
   skipped?: boolean;
+  uncertain?: boolean;
 }
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -706,6 +707,43 @@ EZCOOL — Architectural Climate Engineering
    7. Centralized Dispatch Helper
    ============================================================================== */
 
+function extractErrorText(err: unknown): string {
+  if (!err || typeof err !== 'object') {
+    return String(err ?? '');
+  }
+  const obj = err as { name?: unknown; code?: unknown; message?: unknown; cause?: unknown };
+  const parts = [obj.name, obj.code, obj.message, obj.cause ? extractErrorText(obj.cause) : '']
+    .filter(Boolean)
+    .map(String);
+  return parts.join(' ');
+}
+
+export function isAmbiguousProviderError(err: unknown): boolean {
+  const haystack = extractErrorText(err).toLowerCase();
+  if (!haystack) return false;
+  return [
+    'etimedout',
+    'timed out',
+    'timeout',
+    'econnreset',
+    'econnrefused',
+    'enotfound',
+    'eai_again',
+    'ehostunreach',
+    'epipe',
+    'socket hang up',
+    'fetch failed',
+    'network',
+    'aborterror',
+    'aborted',
+    'und_err_',
+    '502',
+    '503',
+    '504',
+    'gateway timeout',
+  ].some((token) => haystack.includes(token));
+}
+
 async function dispatchEmail(
   recipientEmail: string,
   subject: string,
@@ -714,13 +752,13 @@ async function dispatchEmail(
 ): Promise<EmailDispatchResult> {
   if (!isDeliverableCustomerEmail(recipientEmail)) {
     console.warn(`[Resend] Skipping email: recipient "${recipientEmail}" is invalid or a legacy placeholder.`);
-    return { success: false, skipped: true, error: 'Legacy or placeholder email skipped' };
+    return { success: false, skipped: true, uncertain: false, error: 'Legacy or placeholder email skipped' };
   }
 
   const apiKey = process.env.RESEND_API_KEY;
   if (!apiKey || apiKey.trim() === '' || apiKey.includes('your_api_key_here')) {
     console.warn('[Resend] RESEND_API_KEY is not configured. Skipping email dispatch.');
-    return { success: false, error: 'Resend API key is not configured on the server.' };
+    return { success: false, uncertain: false, error: 'Resend API key is not configured on the server.' };
   }
 
   const fromEmail = process.env.RESEND_FROM_EMAIL || 'EZCOOL <onboarding@resend.dev>';
@@ -737,15 +775,34 @@ async function dispatchEmail(
 
     if (error) {
       console.error('[Resend] Email delivery API error:', error.message);
-      return { success: false, error: error.message || 'Resend provider returned a delivery error.' };
+      return {
+        success: false,
+        uncertain: false,
+        error: error.message || 'Resend provider returned a delivery error.',
+      };
     }
 
-    return { success: true, messageId: data?.id || 'delivered' };
+    const messageId = typeof data?.id === 'string' ? data.id.trim() : '';
+    if (!messageId) {
+      console.error('[Resend] Response succeeded without a confirmed message ID.');
+      return {
+        success: false,
+        uncertain: true,
+        error: 'Resend response did not return a confirmed message ID; delivery status is uncertain.',
+      };
+    }
+
+    return { success: true, messageId };
   } catch (err: unknown) {
     const rawError = err instanceof Error ? err.message : String(err);
     const sanitizedError = rawError.replace(/re_[a-zA-Z0-9_-]+/g, '[REDACTED_KEY]');
+    const uncertain = isAmbiguousProviderError(err);
     console.error('[Resend] Exception during email dispatch:', sanitizedError);
-    return { success: false, error: sanitizedError || 'Unexpected failure during email dispatch.' };
+    return {
+      success: false,
+      uncertain,
+      error: sanitizedError || 'Unexpected failure during email dispatch.',
+    };
   }
 }
 
