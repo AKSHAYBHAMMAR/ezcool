@@ -112,11 +112,24 @@ export async function GET(
     }
 
     if (!isAdmin) {
-      const {
-        notes: _internalNotes,
-        ...customerSafeBooking
-      } = data;
-      return NextResponse.json({ success: true, booking: customerSafeBooking });
+      return NextResponse.json({
+        success: true,
+        booking: {
+          booking_ref: data.booking_ref,
+          customer_name: data.customer_name,
+          service_type: data.service_type,
+          system_type: data.system_type,
+          preferred_date: data.preferred_date,
+          scheduled_service_date: data.scheduled_service_date ?? null,
+          arrival_window: data.arrival_window ?? null,
+          status: data.status,
+          technician_name: data.technician_name || data.assigned_technician || null,
+          technician_phone: data.technician_phone ?? null,
+          cancellation_reason: data.status === 'cancelled' ? (data.cancellation_reason ?? null) : null,
+          created_at: data.created_at,
+          updated_at: data.updated_at,
+        },
+      });
     }
 
     return NextResponse.json({ success: true, booking: data });

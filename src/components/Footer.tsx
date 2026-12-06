@@ -171,6 +171,15 @@ export default function Footer() {
               <li>
                 <Link
                   className="hover:text-[#0284c7] transition-all duration-200 hover:translate-x-1 inline-flex items-center gap-2 group py-1 min-h-[36px]"
+                  href="/track-service"
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#bae6fd] group-hover:bg-[#0284c7] transition-colors" />
+                  <span>Track Your Service</span>
+                </Link>
+              </li>
+              <li>
+                <Link
+                  className="hover:text-[#0284c7] transition-all duration-200 hover:translate-x-1 inline-flex items-center gap-2 group py-1 min-h-[36px]"
                   href="/privacy"
                 >
                   <span className="w-1.5 h-1.5 rounded-full bg-[#bae6fd] group-hover:bg-[#0284c7] transition-colors" />

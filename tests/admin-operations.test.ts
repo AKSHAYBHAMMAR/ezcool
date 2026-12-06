@@ -1159,7 +1159,7 @@ test('End-to-end customer-to-admin workflow: create booking, reject duplicate & 
     assert.equal(completeJson.booking.status, 'completed');
     assert.equal(completeJson.booking.technician_name, 'Vikram Patel');
 
-    // Confirm verified customer lookup now shows assigned technician and still hides internal notes
+    // Confirm verified customer lookup now shows assigned technician and omits all internal/private fields
     dbState.authMode = 'none';
     const postUpdateLookup = await refRoute.GET(
       makeNextRequest(`http://localhost/api/bookings/${createdRef}?phone=9811122233`),
@@ -1170,6 +1170,82 @@ test('End-to-end customer-to-admin workflow: create booking, reject duplicate & 
     assert.equal(postLookupJson.booking.status, 'completed');
     assert.equal(postLookupJson.booking.technician_name, 'Vikram Patel');
     assert.equal(postLookupJson.booking.notes, undefined);
+    assert.equal(postLookupJson.booking.customer_email, undefined);
+    assert.equal(postLookupJson.booking.customer_phone, undefined);
+    assert.equal(postLookupJson.booking.service_address, undefined);
+    assert.equal(postLookupJson.booking.email_error, undefined);
+    assert.equal(postLookupJson.booking.email_message_id, undefined);
+    assert.equal(postLookupJson.booking.technician_id, undefined);
+    assert.equal(postLookupJson.booking.id, undefined);
+
+    // Wrong phone number -> 404 (never reveals booking existence without phone match)
+    const wrongPhoneLookup = await refRoute.GET(
+      makeNextRequest(`http://localhost/api/bookings/${createdRef}?phone=9999999999`),
+      { params: { ref: createdRef } }
+    );
+    assert.equal(wrongPhoneLookup.status, 404);
+
+    // Unknown Booking ID -> 404
+    const missingRefLookup = await refRoute.GET(
+      makeNextRequest('http://localhost/api/bookings/EZCOOL-999999?phone=9811122233'),
+      { params: { ref: 'EZCOOL-999999' } }
+    );
+    assert.equal(missingRefLookup.status, 404);
+  } finally {
+    process.env = prevEnv;
+  }
+});
+
+test('Track Your Service API contract covers all booking statuses cleanly without inventing technician data, and UI entry points exist', async () => {
+  const prevEnv = { ...process.env };
+  process.env.SUPABASE_URL = 'https://server-runtime.supabase.co';
+  process.env.SUPABASE_ANON_KEY = 'server-anon-key';
+  process.env.SUPABASE_SERVICE_ROLE_KEY = 'server-service-role-key';
+
+  try {
+    dbState = createFreshDbState();
+    dbState.authMode = 'none';
+    const refRoute = await import('../src/app/api/bookings/[ref]/route');
+
+    // Queued booking (no technician assigned yet) -> technician fields remain null
+    dbState.bookings[0].status = 'queued';
+    dbState.bookings[0].technician_name = null;
+    dbState.bookings[0].technician_phone = null;
+    const queuedRes = await refRoute.GET(
+      makeNextRequest('http://localhost/api/bookings/EZCOOL-100001?phone=9876543210'),
+      { params: { ref: 'EZCOOL-100001' } }
+    );
+    assert.equal(queuedRes.status, 200);
+    const queuedJson = await queuedRes.json();
+    assert.equal(queuedJson.booking.status, 'queued');
+    assert.equal(queuedJson.booking.technician_name, null);
+    assert.equal(queuedJson.booking.technician_phone, null);
+
+    // Cancelled booking -> returns cancellation_reason cleanly
+    dbState.bookings[0].status = 'cancelled';
+    dbState.bookings[0].cancellation_reason = 'Customer rescheduled';
+    const cancelledRes = await refRoute.GET(
+      makeNextRequest('http://localhost/api/bookings/EZCOOL-100001?phone=9876543210'),
+      { params: { ref: 'EZCOOL-100001' } }
+    );
+    assert.equal(cancelledRes.status, 200);
+    const cancelledJson = await cancelledRes.json();
+    assert.equal(cancelledJson.booking.status, 'cancelled');
+    assert.equal(cancelledJson.booking.cancellation_reason, 'Customer rescheduled');
+
+    // Verify customer-facing UI files contain required links and page contract
+    const trackPageSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/app/track-service/page.tsx'), 'utf8');
+    const trackClientSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/TrackServiceClient.tsx'), 'utf8');
+    const bookingSectionSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/BookingSection.tsx'), 'utf8');
+    const navbarSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/Navbar.tsx'), 'utf8');
+
+    assert.match(trackPageSrc, /Track Your Service/);
+    assert.match(trackClientSrc, /EZCOOL-304565/);
+    assert.match(trackClientSrc, /\/api\/bookings\/\$\{encodeURIComponent\(normalizedRef\)\}\?phone=/);
+    assert.match(bookingSectionSrc, /Already booked\?/);
+    assert.match(bookingSectionSrc, /Track your service/);
+    assert.match(bookingSectionSrc, /href="\/track-service"/);
+    assert.match(navbarSrc, /href="\/track-service"/);
   } finally {
     process.env = prevEnv;
   }

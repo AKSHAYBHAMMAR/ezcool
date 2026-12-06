@@ -1,11 +1,11 @@
 'use client';
 
 import React, { useState } from 'react';
+import Link from 'next/link';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function BookingSection() {
-  const [mode, setMode] = useState<'create' | 'lookup'>('create');
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [serviceType, setServiceType] = useState('');
@@ -22,25 +22,6 @@ export default function BookingSection() {
   } | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
-
-  // Lookup state
-  const [lookupRef, setLookupRef] = useState('');
-  const [lookupPhone, setLookupPhone] = useState('');
-  const [lookupLoading, setLookupLoading] = useState(false);
-  const [lookupError, setLookupError] = useState<string | null>(null);
-  const [lookupResult, setLookupResult] = useState<{
-    booking_ref: string;
-    customer_name: string;
-    service_type: string;
-    preferred_date: string;
-    scheduled_service_date?: string | null;
-    arrival_window?: string | null;
-    status: string;
-    technician_name?: string | null;
-    technician_phone?: string | null;
-    assigned_technician?: string | null;
-    cancellation_reason?: string | null;
-  } | null>(null);
 
   // Minimum selectable date: today in local browser calendar
   const todayStr = new Intl.DateTimeFormat('en-CA').format(new Date());
@@ -127,10 +108,6 @@ export default function BookingSection() {
       const data = await response.json();
 
       if (!response.ok) {
-        if (response.status === 409 && data.existing_booking_ref) {
-          setLookupRef(data.existing_booking_ref);
-          setLookupPhone(cleanPhone);
-        }
         throw new Error(data.error || 'Failed to schedule reservation. Please try again.');
       }
 
@@ -142,8 +119,6 @@ export default function BookingSection() {
 
       setBookingRef(confirmedRef);
       setBookingStatus(String(data.booking?.status || 'queued'));
-      setLookupRef(confirmedRef);
-      setLookupPhone(cleanPhone);
       setEmailDeliveryStatus({
         sent: Boolean(data.emailDelivery?.sent),
         message: data.emailDelivery?.message || (data.emailDelivery?.sent ? 'Confirmation email sent.' : 'Confirmation notification recorded.'),
@@ -155,43 +130,6 @@ export default function BookingSection() {
       setSubmitError(message);
     } finally {
       setIsSubmitting(false);
-    }
-  };
-
-  const handleLookupSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanedRef = lookupRef.trim().toUpperCase();
-    const cleanedPhone = lookupPhone.replace(/\D/g, '');
-
-    if (!cleanedRef) {
-      setLookupError('Please enter your booking reference (e.g. EZCOOL-100001).');
-      return;
-    }
-    if (cleanedPhone.length !== 10) {
-      setLookupError('Please enter the registered 10-digit mobile number.');
-      return;
-    }
-
-    setLookupLoading(true);
-    setLookupError(null);
-    setLookupResult(null);
-
-    try {
-      const response = await fetch(
-        `/api/bookings/${encodeURIComponent(cleanedRef)}?phone=${encodeURIComponent(cleanedPhone)}`,
-        { cache: 'no-store' }
-      );
-      const data = await response.json();
-      if (!response.ok || !data.booking) {
-        throw new Error(data.error || 'No booking matched that reference and mobile number.');
-      }
-      setLookupResult(data.booking);
-    } catch (err: unknown) {
-      setLookupError(
-        err instanceof Error ? err.message : 'Unable to retrieve booking status right now.'
-      );
-    } finally {
-      setLookupLoading(false);
     }
   };
 
@@ -258,6 +196,15 @@ export default function BookingSection() {
             </span>
             <span className="font-semibold">Call Us</span>
           </a>
+          <Link
+            className="inline-flex items-center justify-center gap-2.5 px-5 xs:px-6 sm:px-8 py-3.5 sm:py-4 rounded-full bg-white/95 hover:bg-white text-[#0284c7] border border-[#bae6fd] font-headline text-xs xs:text-sm tracking-tight transition-all duration-300 shadow-sm hover:border-[#0284c7] hover:shadow-md active:scale-95 min-h-[48px]"
+            href="/track-service"
+          >
+            <span className="material-symbols-outlined text-[#0284c7] text-[18px]">
+              track_changes
+            </span>
+            <span className="font-semibold">Track Your Service</span>
+          </Link>
         </div>
 
         {/* Interactive Booking Console */}
@@ -265,138 +212,7 @@ export default function BookingSection() {
           id="booking-form"
           className="glass-card rounded-2xl sm:rounded-3xl p-3.5 xs:p-5 sm:p-8 md:p-10 border border-[#d0e6f7] bg-white/95 max-w-2xl mx-auto text-left relative shadow-[0_20px_50px_-10px_rgba(2,132,199,0.14)]"
         >
-          {/* Mode Toggle: Schedule Visit vs Track Booking */}
-          <div className="mb-5 flex rounded-xl border border-[#d0e6f7] bg-[#f4f9fd] p-1">
-            <button
-              type="button"
-              onClick={() => setMode('create')}
-              className={`flex-1 rounded-lg px-3 py-2 font-mono text-[11px] sm:text-xs font-semibold transition-all ${
-                mode === 'create'
-                  ? 'bg-[#0284c7] text-white shadow-sm'
-                  : 'text-[#486581] hover:text-[#0f2744]'
-              }`}
-            >
-              Book Service
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode('lookup')}
-              className={`flex-1 rounded-lg px-3 py-2 font-mono text-[11px] sm:text-xs font-semibold transition-all ${
-                mode === 'lookup'
-                  ? 'bg-[#0284c7] text-white shadow-sm'
-                  : 'text-[#486581] hover:text-[#0f2744]'
-              }`}
-            >
-              Track Booking Status
-            </button>
-          </div>
-
-          {mode === 'lookup' ? (
-            <form onSubmit={handleLookupSubmit} className="space-y-4 sm:space-y-5">
-              <div className="pb-3 border-b border-[#e2eef8]">
-                <h3 className="font-headline text-lg sm:text-2xl text-[#0f2744] font-medium">
-                  Track Your Reservation
-                </h3>
-                <p className="font-sans text-xs sm:text-sm text-[#486581] font-normal">
-                  Enter your booking reference and registered 10-digit phone number.
-                </p>
-              </div>
-
-              {lookupError && (
-                <div className="p-3.5 rounded-xl bg-red-50/90 border border-red-200 text-red-700 text-xs flex items-center gap-2.5">
-                  <span className="material-symbols-outlined text-[20px] text-red-600 flex-shrink-0">
-                    error
-                  </span>
-                  <span className="font-sans leading-normal">{lookupError}</span>
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-4">
-                <div>
-                  <label className="block font-mono text-[10px] xs:text-[11px] sm:text-xs text-[#0369a1] uppercase tracking-wider mb-1.5 sm:mb-2 font-semibold">
-                    Booking Reference <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. EZCOOL-100001"
-                    value={lookupRef}
-                    onChange={(e) => setLookupRef(e.target.value.toUpperCase())}
-                    className="w-full min-w-0 min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#f8fbfe] border border-[#d0e6f7] text-[#0f2744] placeholder-[#87929a] font-mono text-xs xs:text-sm focus:outline-none focus:border-[#0284c7] focus:ring-1 focus:ring-[#0284c7] focus:bg-white transition-colors"
-                  />
-                </div>
-                <div>
-                  <label className="block font-mono text-[10px] xs:text-[11px] sm:text-xs text-[#0369a1] uppercase tracking-wider mb-1.5 sm:mb-2 font-semibold">
-                    Registered Phone <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="tel"
-                    inputMode="numeric"
-                    pattern="[0-9]{10}"
-                    maxLength={10}
-                    required
-                    placeholder="10-digit mobile number"
-                    value={lookupPhone}
-                    onChange={(e) => {
-                      const digitsOnly = e.target.value.replace(/\D/g, '');
-                      if (digitsOnly.length <= 10) setLookupPhone(digitsOnly);
-                    }}
-                    className="w-full min-w-0 min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#f8fbfe] border border-[#d0e6f7] text-[#0f2744] placeholder-[#87929a] font-sans text-xs xs:text-sm focus:outline-none focus:border-[#0284c7] focus:ring-1 focus:ring-[#0284c7] focus:bg-white transition-colors"
-                  />
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                disabled={lookupLoading}
-                className={`w-full min-h-[48px] py-3 rounded-full bg-gradient-to-r from-[#0284c7] to-[#0ea5e9] text-white font-headline text-xs xs:text-sm font-semibold hover:from-[#0369a1] hover:to-[#0284c7] transition-all flex items-center justify-center gap-2 ${
-                  lookupLoading ? 'opacity-70 cursor-not-allowed' : ''
-                }`}
-              >
-                <span>{lookupLoading ? 'Checking Booking...' : 'Check Booking Status'}</span>
-                <span className="material-symbols-outlined text-[18px]">search</span>
-              </button>
-
-              {lookupResult && (
-                <div className="p-4 rounded-xl bg-[#f4f9fd] border border-[#d0e6f7] font-mono text-[11px] sm:text-xs space-y-2 text-left">
-                  <div className="flex justify-between gap-2">
-                    <span className="text-[#627d98]">REFERENCE:</span>
-                    <span className="text-[#0284c7] font-semibold">{lookupResult.booking_ref}</span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-[#627d98]">STATUS:</span>
-                    <span className="text-[#0f2744] font-semibold uppercase">
-                      {lookupResult.status.replaceAll('_', ' ')}
-                    </span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-[#627d98]">SERVICE:</span>
-                    <span className="text-[#0f2744] text-right">{lookupResult.service_type}</span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-[#627d98]">SERVICE DATE:</span>
-                    <span className="text-[#0f2744] text-right">
-                      {lookupResult.scheduled_service_date || lookupResult.preferred_date}
-                    </span>
-                  </div>
-                  {(lookupResult.technician_name || lookupResult.assigned_technician) && (
-                    <div className="flex justify-between gap-2">
-                      <span className="text-[#627d98]">TECHNICIAN:</span>
-                      <span className="text-[#0284c7] font-semibold text-right">
-                        {lookupResult.technician_name || lookupResult.assigned_technician}
-                        {lookupResult.technician_phone ? ` (${lookupResult.technician_phone})` : ''}
-                      </span>
-                    </div>
-                  )}
-                  {lookupResult.status === 'cancelled' && lookupResult.cancellation_reason && (
-                    <div className="pt-2 border-t border-[#d0e6f7] text-rose-700 font-sans">
-                      Reason: {lookupResult.cancellation_reason}
-                    </div>
-                  )}
-                </div>
-              )}
-            </form>
-          ) : bookingSuccess ? (
+          {bookingSuccess ? (
             <div className="py-6 sm:py-8 text-center space-y-5 sm:space-y-6">
               <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-[#e0f2fe] border-2 border-[#0284c7] flex items-center justify-center mx-auto text-[#0284c7]">
                 <span className="material-symbols-outlined text-2xl sm:text-3xl">
@@ -476,15 +292,12 @@ export default function BookingSection() {
               </div>
 
               <div className="flex flex-wrap items-center justify-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode('lookup');
-                  }}
-                  className="min-h-[44px] px-5 py-2.5 rounded-full bg-[#e0f2fe] hover:bg-[#bae6fd] text-[#0369a1] font-mono text-xs font-semibold transition-colors"
+                <Link
+                  href={`/track-service?ref=${encodeURIComponent(bookingRef)}`}
+                  className="min-h-[44px] inline-flex items-center px-5 py-2.5 rounded-full bg-[#e0f2fe] hover:bg-[#bae6fd] text-[#0369a1] font-mono text-xs font-semibold transition-colors"
                 >
-                  Track Booking Status
-                </button>
+                  Track Your Service
+                </Link>
                 <button
                   type="button"
                   onClick={handleReset}
@@ -686,6 +499,16 @@ export default function BookingSection() {
                   {isSubmitting ? 'progress_activity' : 'arrow_forward'}
                 </span>
               </button>
+
+              <p className="text-center font-sans text-xs text-[#486581] pt-1">
+                Already booked?{' '}
+                <Link
+                  href="/track-service"
+                  className="font-semibold text-[#0284c7] hover:text-[#0369a1] hover:underline"
+                >
+                  Track your service
+                </Link>
+              </p>
             </form>
           )}
         </div>
