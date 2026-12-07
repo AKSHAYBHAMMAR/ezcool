@@ -2,6 +2,7 @@
 
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
+import { getAuthorizedAdminEmails } from '@/lib/admin-auth';
 
 export interface LoginActionState {
   error: string;
@@ -18,8 +19,8 @@ export async function loginOwnerAction(
   _prevState: LoginActionState,
   formData: FormData
 ): Promise<LoginActionState> {
-  const ownerEmail = process.env.ADMIN_OWNER_EMAIL?.trim().toLowerCase();
-  if (!ownerEmail) {
+  const allowedEmails = getAuthorizedAdminEmails();
+  if (allowedEmails.size === 0) {
     return {
       error: 'Authentication is not configured. Please contact the site administrator.',
     };
@@ -40,7 +41,7 @@ export async function loginOwnerAction(
   }
 
   // Pre-authentication owner check
-  if (normalizedEmail !== ownerEmail) {
+  if (!allowedEmails.has(normalizedEmail)) {
     return {
       error: 'This account is not authorized to access the EZCOOL admin dashboard.',
     };
@@ -85,7 +86,7 @@ export async function loginOwnerAction(
   }
 
   // Post-authentication owner verification: sign out immediately if mismatched
-  if (!signedInEmail || signedInEmail !== ownerEmail) {
+  if (!signedInEmail || !allowedEmails.has(signedInEmail)) {
     try {
       await supabase.auth.signOut();
     } catch {
