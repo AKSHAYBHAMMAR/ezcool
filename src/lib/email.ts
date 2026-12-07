@@ -85,6 +85,7 @@ export interface EmailDispatchResult {
 }
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const CONCIERGE_PHONE = '9270108181';
 
 /**
  * Validates that an email is deliverable and not a mock/legacy placeholder.
@@ -210,7 +211,7 @@ function generateCreatedEmailHtml(params: BookingConfirmationEmailParams): strin
           <tr class="details-row"><td class="details-label">Booking Status</td><td class="details-value"><span class="status-pill status-confirmed">${escapeHtml(statusDisplay)}</span></td></tr>
         </table>
         <p style="font-size: 13px; color: #64748b; line-height: 1.5; margin: 0; text-align: center;">
-          Concierge support: <a href="mailto:support@ezcool.com">support@ezcool.com</a> | Call: <a href="tel:+18005553926">+1 800 555 3926</a>
+          Concierge support: <a href="mailto:support@ezcool.com">support@ezcool.com</a> | Call: <a href="tel:${CONCIERGE_PHONE}">${CONCIERGE_PHONE}</a>
         </p>
       </div>
       <div class="footer">
@@ -242,7 +243,7 @@ BOOKING DETAILS:
 - Preferred Service Date: ${formattedDate}
 - Booking Status:         ${statusDisplay}
 
-Concierge Support: support@ezcool.com | +1 800 555 3926
+Concierge Support: support@ezcool.com | ${CONCIERGE_PHONE}
 EZCOOL — Architectural Climate Engineering
 `;
 }
@@ -292,7 +293,7 @@ function generateConfirmedEmailHtml(params: BookingStatusConfirmedEmailParams): 
           A certified EZCOOL technician is being allocated to your area. We will send you another update with your assigned technician's direct details.
         </div>
         <p style="font-size: 13px; color: #64748b; line-height: 1.5; margin: 0; text-align: center;">
-          Concierge Support: <a href="mailto:support@ezcool.com">support@ezcool.com</a> | Telephone: <a href="tel:+18005553926">+1 800 555 3926</a>
+          Concierge Support: <a href="mailto:support@ezcool.com">support@ezcool.com</a> | Telephone: <a href="tel:${CONCIERGE_PHONE}">${CONCIERGE_PHONE}</a>
         </p>
       </div>
       <div class="footer">
@@ -325,7 +326,7 @@ BOOKING REFERENCE: ${params.bookingRef}
 ${params.notes ? `- Notes:            ${params.notes}\n` : ''}
 A certified EZCOOL technician will be assigned to your service call. You will receive direct contact details once dispatch routes are finalized.
 
-Concierge Support: support@ezcool.com | +1 800 555 3926
+Concierge Support: support@ezcool.com | ${CONCIERGE_PHONE}
 EZCOOL — Architectural Climate Engineering
 `;
 }
@@ -384,7 +385,7 @@ function generateTechnicianAssignedEmailHtml(params: TechnicianAssignedEmailPara
           Please ensure your property and air conditioning indoor/outdoor units are accessible for inspection and maintenance.
         </div>
         <p style="font-size: 13px; color: #64748b; line-height: 1.5; margin: 0; text-align: center;">
-          Concierge Support: <a href="mailto:support@ezcool.com">support@ezcool.com</a> | Telephone: <a href="tel:+18005553926">+1 800 555 3926</a>
+          Concierge Support: <a href="mailto:support@ezcool.com">support@ezcool.com</a> | Telephone: <a href="tel:${CONCIERGE_PHONE}">${CONCIERGE_PHONE}</a>
         </p>
       </div>
       <div class="footer">
@@ -419,7 +420,7 @@ BOOKING REFERENCE: ${params.bookingRef}
 ${params.notes ? `- Notes:              ${params.notes}\n` : ''}
 Please ensure the AC units and indoor areas are accessible.
 
-Concierge Support: support@ezcool.com | +1 800 555 3926
+Concierge Support: support@ezcool.com | ${CONCIERGE_PHONE}
 EZCOOL — Architectural Climate Engineering
 `;
 }
@@ -477,7 +478,7 @@ function generateServiceDayReminderEmailHtml(params: ServiceDayReminderEmailPara
           <strong>Preparation Tip:</strong> Please ensure that access to your room/premises and AC units (both indoor and outdoor units where applicable) is clear for our technician.
         </div>
         <p style="font-size: 13px; color: #64748b; line-height: 1.5; margin: 0; text-align: center;">
-          Need assistance or rescheduling? <a href="mailto:support@ezcool.com">support@ezcool.com</a> | Call: <a href="tel:+18005553926">+1 800 555 3926</a>
+          Need assistance or rescheduling? <a href="mailto:support@ezcool.com">support@ezcool.com</a> | Call: <a href="tel:${CONCIERGE_PHONE}">${CONCIERGE_PHONE}</a>
         </p>
       </div>
       <div class="footer">
@@ -513,7 +514,7 @@ BOOKING REFERENCE: ${params.bookingRef}
 PREPARATION:
 Please ensure that indoor and outdoor AC units are accessible for maintenance.
 
-Concierge Support: support@ezcool.com | +1 800 555 3926
+Concierge Support: support@ezcool.com | ${CONCIERGE_PHONE}
 EZCOOL — Architectural Climate Engineering
 `;
 }
@@ -567,7 +568,7 @@ function generateCompletedEmailHtml(params: BookingCompletedEmailParams): string
           <a class="action-button" href="https://ezcool.vercel.app/#booking">Schedule Future Service</a>
         </div>
         <p style="font-size: 13px; color: #64748b; line-height: 1.5; margin: 0; text-align: center;">
-          Concierge Support: <a href="mailto:support@ezcool.com">support@ezcool.com</a> | Telephone: <a href="tel:+18005553926">+1 800 555 3926</a>
+          Concierge Support: <a href="mailto:support@ezcool.com">support@ezcool.com</a> | Telephone: <a href="tel:${CONCIERGE_PHONE}">${CONCIERGE_PHONE}</a>
         </p>
       </div>
       <div class="footer">
@@ -603,7 +604,7 @@ Keep room insulation sealed and replace air filters regularly for maximum thermo
 
 Schedule future visits online: https://ezcool.vercel.app/#booking
 
-Concierge Support: support@ezcool.com | +1 800 555 3926
+Concierge Support: support@ezcool.com | ${CONCIERGE_PHONE}
 EZCOOL — Architectural Climate Engineering
 `;
 }
@@ -660,7 +661,7 @@ function generateCancelledEmailHtml(params: BookingCancellationEmailParams): str
           <a class="action-button" href="https://ezcool.vercel.app/#booking">Reschedule Online Now</a>
         </div>
         <p style="font-size: 13px; color: #64748b; line-height: 1.5; margin: 0; text-align: center;">
-          Concierge Support: <a href="mailto:support@ezcool.com">support@ezcool.com</a> | Telephone: <a href="tel:+18005553926">+1 800 555 3926</a>
+          Concierge Support: <a href="mailto:support@ezcool.com">support@ezcool.com</a> | Telephone: <a href="tel:${CONCIERGE_PHONE}">${CONCIERGE_PHONE}</a>
         </p>
       </div>
       <div class="footer">
@@ -698,7 +699,7 @@ If any preliminary fee or deposit was processed, refunds are automatically credi
 RESCHEDULING:
 You may schedule a new visit at any time at https://ezcool.vercel.app/#booking
 
-Concierge Support: support@ezcool.com | +1 800 555 3926
+Concierge Support: support@ezcool.com | ${CONCIERGE_PHONE}
 EZCOOL — Architectural Climate Engineering
 `;
 }

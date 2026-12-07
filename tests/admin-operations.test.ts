@@ -1245,6 +1245,12 @@ test('Track Your Service API contract covers all booking statuses cleanly withou
     assert.match(bookingSectionSrc, /Already booked\?/);
     assert.match(bookingSectionSrc, /Track your service/);
     assert.match(bookingSectionSrc, /href="\/track-service"/);
+    assert.match(bookingSectionSrc, /href="tel:9270108181"/);
+    assert.doesNotMatch(bookingSectionSrc, /18005553926|555\s*3926/);
+    assert.match(trackClientSrc, /href="tel:9270108181"/);
+    assert.doesNotMatch(trackClientSrc, /18005553926|555\s*3926/);
+    const emailSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/lib/email.ts'), 'utf8');
+    assert.doesNotMatch(emailSrc, /18005553926|555\s*3926/);
     assert.match(navbarSrc, /href="\/track-service"/);
   } finally {
     process.env = prevEnv;
