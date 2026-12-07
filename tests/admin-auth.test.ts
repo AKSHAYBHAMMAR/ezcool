@@ -187,6 +187,7 @@ test('missing environment variables return safe configuration error during login
 
   try {
     delete process.env.ADMIN_OWNER_EMAIL;
+    delete process.env.ADMIN_OWNER_EMAILS;
     delete process.env.SUPABASE_URL;
     delete process.env.SUPABASE_ANON_KEY;
     delete process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -481,6 +482,97 @@ test('verifyAdminApiRequest strictly enforces SSR owner session and isolated scr
     );
     assert.equal(okKey.authorized, true);
     assert.equal(okKey.via, 'service_key');
+  } finally {
+    process.env = prevEnv;
+  }
+});
+
+test('ADMIN_OWNER_EMAILS authorizes both jauntyjaya01@gmail.com and akshaybhammer662@gmail.com after session verification and blocks unauthorized accounts', async () => {
+  activeState = createFreshState();
+  const prevEnv = { ...process.env };
+
+  try {
+    delete process.env.ADMIN_OWNER_EMAIL;
+    process.env.ADMIN_OWNER_EMAILS = '  JauntyJaya01@gmail.com , , akshaybhammer662@gmail.com  ';
+    process.env.SUPABASE_URL = 'https://server-runtime.supabase.co';
+    process.env.SUPABASE_ANON_KEY = 'server-anon-key';
+
+    const { loginOwnerAction } = await import('../src/app/admin/login/actions');
+    const {
+      getAuthorizedAdminEmails,
+      requireAdminUser,
+      verifyAdminApiRequest,
+    } = await import('../src/lib/admin-auth');
+
+    assert.deepEqual(
+      Array.from(getAuthorizedAdminEmails()).sort(),
+      ['akshaybhammer662@gmail.com', 'jauntyjaya01@gmail.com']
+    );
+
+    // 1. First authorized admin login + verified session
+    activeState.signInResult = {
+      data: { user: { email: 'jauntyjaya01@gmail.com' } },
+      error: null,
+    };
+    await assert.rejects(
+      () => loginOwnerAction({ error: '' }, makeFormData(' JAUNTYJAYA01@GMAIL.COM ', 'pass-1')),
+      (err: Error & { digest?: string }) => err.digest === 'NEXT_REDIRECT;replace;/admin;307;'
+    );
+
+    activeState.getUserResult = { data: { user: { email: 'jauntyjaya01@gmail.com' } }, error: null };
+    const firstUser = await requireAdminUser();
+    assert.equal(firstUser.email, 'jauntyjaya01@gmail.com');
+    const firstApiAuth = await verifyAdminApiRequest();
+    assert.equal(firstApiAuth.authorized, true);
+    assert.equal(firstApiAuth.status, 200);
+    assert.equal(firstApiAuth.email, 'jauntyjaya01@gmail.com');
+
+    // 2. Second authorized admin login + verified session
+    activeState = createFreshState();
+    activeState.signInResult = {
+      data: { user: { email: 'akshaybhammer662@gmail.com' } },
+      error: null,
+    };
+    await assert.rejects(
+      () => loginOwnerAction({ error: '' }, makeFormData('akshaybhammer662@gmail.com', 'pass-2')),
+      (err: Error & { digest?: string }) => err.digest === 'NEXT_REDIRECT;replace;/admin;307;'
+    );
+
+    activeState.getUserResult = { data: { user: { email: 'akshaybhammer662@gmail.com' } }, error: null };
+    const secondUser = await requireAdminUser();
+    assert.equal(secondUser.email, 'akshaybhammer662@gmail.com');
+    const secondApiAuth = await verifyAdminApiRequest();
+    assert.equal(secondApiAuth.authorized, true);
+    assert.equal(secondApiAuth.status, 200);
+    assert.equal(secondApiAuth.email, 'akshaybhammer662@gmail.com');
+
+    // 3. Unauthorized email rejected pre-auth and in session/API checks
+    const rejectedLogin = await loginOwnerAction(
+      { error: '' },
+      makeFormData('unauthorized@example.com', 'some-pass')
+    );
+    assert.deepEqual(rejectedLogin, {
+      error: 'This account is not authorized to access the EZCOOL admin dashboard.',
+    });
+    assert.equal(activeState.signInCalls.length, 1);
+
+    activeState.getUserResult = { data: { user: { email: 'unauthorized@example.com' } }, error: null };
+    await assert.rejects(
+      () => requireAdminUser(),
+      (err: Error & { digest?: string }) =>
+        err.digest === 'NEXT_REDIRECT;replace;/admin/login?error=unauthorized;307;'
+    );
+    const rejectedApiAuth = await verifyAdminApiRequest();
+    assert.equal(rejectedApiAuth.authorized, false);
+    assert.equal(rejectedApiAuth.status, 403);
+
+    // 4. Combining legacy ADMIN_OWNER_EMAIL with ADMIN_OWNER_EMAILS includes both
+    process.env.ADMIN_OWNER_EMAILS = 'jauntyjaya01@gmail.com';
+    process.env.ADMIN_OWNER_EMAIL = 'AkshayBhammer662@gmail.com';
+    assert.deepEqual(
+      Array.from(getAuthorizedAdminEmails()).sort(),
+      ['akshaybhammer662@gmail.com', 'jauntyjaya01@gmail.com']
+    );
   } finally {
     process.env = prevEnv;
   }

@@ -19,14 +19,48 @@ function timingSafeEqualString(a: string, b: string): boolean {
 }
 
 /**
- * Verifies the Supabase session and restricts the admin area to one configured owner.
- * ADMIN_OWNER_EMAIL must be configured as a server-only environment variable.
+ * Resolves the normalized set of authorized admin emails from both
+ * ADMIN_OWNER_EMAILS (comma-separated) and legacy ADMIN_OWNER_EMAIL.
+ */
+export function getAuthorizedAdminEmails(): Set<string> {
+  const rawSources = [
+    process.env.ADMIN_OWNER_EMAILS || '',
+    process.env.ADMIN_OWNER_EMAIL || '',
+  ];
+
+  const allowed = new Set<string>();
+  for (const raw of rawSources) {
+    for (const part of raw.split(',')) {
+      const normalized = part.trim().toLowerCase();
+      if (normalized) {
+        allowed.add(normalized);
+      }
+    }
+  }
+  return allowed;
+}
+
+/**
+ * Checks whether the supplied email belongs to the server-side admin allowlist.
+ */
+export function isAuthorizedAdminEmail(email?: string | null): boolean {
+  if (!email) return false;
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) return false;
+  return getAuthorizedAdminEmails().has(normalized);
+}
+
+/**
+ * Verifies the Supabase session and restricts the admin area to configured owners.
+ * ADMIN_OWNER_EMAILS / ADMIN_OWNER_EMAIL must be configured as server-only env vars.
  */
 export async function requireAdminUser() {
-  const ownerEmail = process.env.ADMIN_OWNER_EMAIL?.trim().toLowerCase();
+  const allowedEmails = getAuthorizedAdminEmails();
 
-  if (!ownerEmail) {
-    throw new Error('Admin access is not configured. Set ADMIN_OWNER_EMAIL in the deployment environment.');
+  if (allowedEmails.size === 0) {
+    throw new Error(
+      'Admin access is not configured. Set ADMIN_OWNER_EMAILS or ADMIN_OWNER_EMAIL in the deployment environment.'
+    );
   }
 
   const supabase = createClient();
@@ -41,7 +75,8 @@ export async function requireAdminUser() {
     redirect('/admin/login');
   }
 
-  if (user.email?.trim().toLowerCase() !== ownerEmail) {
+  const userEmail = user.email?.trim().toLowerCase() || '';
+  if (!userEmail || !allowedEmails.has(userEmail)) {
     redirect('/admin/login?error=unauthorized');
   }
 
@@ -50,12 +85,12 @@ export async function requireAdminUser() {
 
 /**
  * Authorizes a browser-facing administrative API request exclusively via the
- * server-side Supabase SSR session and ADMIN_OWNER_EMAIL allowlist.
+ * server-side Supabase SSR session and ADMIN_OWNER_EMAILS / ADMIN_OWNER_EMAIL allowlist.
  * Never accepts service-role keys as request credentials.
  */
 export async function verifyAdminApiRequest(): Promise<AdminApiAuthResult> {
-  const ownerEmail = process.env.ADMIN_OWNER_EMAIL?.trim().toLowerCase();
-  if (!ownerEmail) {
+  const allowedEmails = getAuthorizedAdminEmails();
+  if (allowedEmails.size === 0) {
     return {
       authorized: false,
       status: 503,
@@ -84,7 +119,7 @@ export async function verifyAdminApiRequest(): Promise<AdminApiAuthResult> {
   }
 
   const userEmail = user.email?.trim().toLowerCase() || '';
-  if (userEmail !== ownerEmail) {
+  if (!userEmail || !allowedEmails.has(userEmail)) {
     return {
       authorized: false,
       status: 403,
