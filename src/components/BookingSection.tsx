@@ -189,7 +189,7 @@ export default function BookingSection() {
           </a>
           <a
             className="inline-flex items-center justify-center gap-2.5 px-5 xs:px-6 sm:px-8 py-3.5 sm:py-4 rounded-full bg-white/95 hover:bg-white text-[#0f2744] border border-[#d0e6f7] font-headline text-xs xs:text-sm tracking-tight transition-all duration-300 shadow-sm hover:border-[#0284c7] hover:shadow-md active:scale-95 min-h-[48px]"
-            href="tel:+18005553926"
+            href="tel:9270108181"
           >
             <span className="material-symbols-outlined text-[#0284c7] text-[18px]">
               call
